@@ -80,6 +80,7 @@ the entry says so.
 | [D27](#d27-load-and-open-share-each-entry-and-a-caller-must-not-change-it-decided) | Load and Open share each entry, and a caller must not change it | Decided |
 | [D28](#d28-stringcaps-leaves-out-each-absent-capability-decided) | StringCaps leaves out each absent capability | Decided |
 | [D29](#d29-load-returns-errfilenotfound-when-no-directory-holds-the-entry-decided) | Load returns ErrFileNotFound when no directory holds the entry | Decided |
+| [D30](#d30-terminfo-takes-no-pull-requests-issues-or-discussions-and-reports-go-to-rline-decided) | terminfo takes no pull requests, issues or discussions, and reports go to rline | Decided |
 
 ### D1. terminfo is a rewrite of nhooyr/terminfo in idiomatic Go. Decided.
 
@@ -425,6 +426,24 @@ Date: 2026-10-30. Source: B5.
 the directories existed. Ken chose to return `ErrFileNotFound` in every case,
 as `Open` does, and to remove `ErrDatabaseDirectoryNotFound`. D21 allows the
 removal.
+
+### D30. terminfo takes no pull requests, issues or discussions, and reports go to rline. Decided.
+
+Date: 2026-12-09. Source: Ken.
+
+On GitHub, `xo/terminfo` has pull requests, issues and Discussions turned
+off. A report about `terminfo` goes to the Discussions of `xo/rline`, at
+https://github.com/xo/rline/discussions. `rline` is the line editor of
+`usql`, and it uses `terminfo`. Issues and pull requests are also off in
+`xo/rline`. No reason for the choice is written down.
+
+On 2026-11-04, Ken turned on Discussions and turned off pull requests. On
+2026-12-09, he turned off Discussions too. Issues were already off.
+
+GitHub hides every pull request page when pull requests are off. The pages
+of pull requests 1 to 7 now return 404, so the pull requests that D1, D8,
+D13, D14, D15 and D16 name cannot be read on GitHub. The commits that those
+decisions name are still in the history.
 
 ## Open questions for Ken
 

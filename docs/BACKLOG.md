@@ -1,9 +1,9 @@
 # Backlog
 
 This file holds the work that is known and not done. Each item names where it
-came from. The repository has issues turned off on GitHub, no open pull
-request, and no `TODO` comment in the code, so every item came from a pull
-request, the code or the work of 2026-09-27.
+came from. The repository has pull requests, issues and Discussions turned
+off on GitHub (D30), and no `TODO` comment in the code. A report from the
+Discussions of `xo/rline` becomes an item here.
 
 When an item is done, delete it. If the work needed a decision, write the
 decision in [PLAN.md](PLAN.md). An item that needs Ken to choose is also an
