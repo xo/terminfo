@@ -39,6 +39,47 @@ func TestPrintfFormattedValues(t *testing.T) {
 	}
 }
 
+// TestPrintfNumbers checks how a number is kept and written. Each value is the
+// output of tiparm_s in ncurses 6.6.
+func TestPrintfNumbers(t *testing.T) {
+	for _, test := range []struct {
+		format string
+		params []any
+		want   string
+	}{
+		{"%p1%c%p2%d", []any{65, 0}, "A0"},
+		{"%p1%c%p2%d", []any{321, 0}, "A0"},
+		{"%p1%c%p2%p1%+%d", []any{0, 0}, "\x800"},
+		{"%p1%3c%p2%d", []any{0, 0}, "\x800"},
+		{"%p1%p2%=%c", []any{0, 0}, "\x01"},
+		{"%p1%' '%+%c%p2%' '%+%c", []any{1, 7}, "!'"},
+		{"%p1%'a'%+%d%p2%c", []any{5, 3}, "102\x03"},
+		{"%'%'%d%p1%p2%+%d", []any{5, 3}, "378"},
+		{"%p1%x %p2%o", []any{-3, 1}, "fffffffd 1"},
+		{"%p1%X%p2%d", []any{-3, 1}, "FFFFFFFD1"},
+		{"%p1%#x%p2%#o", []any{0, 3}, "003"},
+		{"%p1% x %p2% d", []any{5, -5}, "5 -5"},
+		{"%?%p1%t%p2%d%e0%;", []any{5, 7}, "7"},
+		{"%p1%p2%A%d", []any{5, 7}, "1"},
+		{"%p1%p2%A%d", []any{5, 0}, "0"},
+		{"%p1%p2%O%d", []any{0, 7}, "1"},
+		{"%p1%!%d%p2%!%d", []any{5, 0}, "01"},
+		{"%p1%p2%>%p1%+%d", []any{5, 3}, "6"},
+		{"%i%i%p1%d;%p2%d", []any{5, 3}, "6;4"},
+		{"%p1%p2%+%d", []any{2147483647, 2}, "-2147483647"},
+		{"%p1%p2%*%d", []any{70000, 70000}, "605032704"},
+		{"%p1%p2%/%d %p1%p2%m%d", []any{-7, 2}, "-3 -1"},
+		{"%i%p1%d%p2%s", []any{5, "abc"}, "6abc"},
+		{"%p1%d%p2%l%d", []any{5, "abc"}, "53"},
+	} {
+		t.Run(test.format, func(t *testing.T) {
+			if got := Printf([]byte(test.format), test.params...); got != test.want {
+				t.Fatalf("Printf = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 // FuzzPrintf checks that Printf does not panic, and that a width cannot make
 // the output much longer than ncurses allows.
 func FuzzPrintf(f *testing.F) {

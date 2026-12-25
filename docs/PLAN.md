@@ -81,6 +81,7 @@ the entry says so.
 | [D28](#d28-stringcaps-leaves-out-each-absent-capability-decided) | StringCaps leaves out each absent capability | Decided |
 | [D29](#d29-load-returns-errfilenotfound-when-no-directory-holds-the-entry-decided) | Load returns ErrFileNotFound when no directory holds the entry | Decided |
 | [D30](#d30-terminfo-takes-no-pull-requests-issues-or-discussions-and-reports-go-to-rline-decided) | terminfo takes no pull requests, issues or discussions, and reports go to rline | Decided |
+| [D31](#d31-printf-keeps-numbers-as-tparm-in-ncurses-does-decided) | Printf keeps numbers as tparm in ncurses does | Decided |
 
 ### D1. terminfo is a rewrite of nhooyr/terminfo in idiomatic Go. Decided.
 
@@ -444,6 +445,25 @@ GitHub hides every pull request page when pull requests are off. The pages
 of pull requests 1 to 7 now return 404, so the pull requests that D1, D8,
 D13, D14, D15 and D16 name cannot be read on GitHub. The commits that those
 decisions name are still in the history.
+
+### D31. Printf keeps numbers as tparm in ncurses does. Decided.
+
+Date: 2026-12-26. Source: B3, and the tests of `xo/tmux`.
+
+The stack of `Printf` kept a number, a comparison and a character apart. So
+`%c` wrote a zero byte for an `int`, `%' '%+` added 0, and `%?%p1%t` was false
+for every number. A maintainer asked for the behavior of `ncurses` 6.6:
+
+- The stack holds numbers of 32 bits and strings. A comparison gives 1 or 0.
+- `%c` writes the low byte of a number, and writes 0 as `0x80`. For a number
+  such as 256, `ncurses` writes a zero byte, which ends the string in C.
+  `Printf` writes `0x80` there too.
+- `%o`, `%x` and `%X` have no sign. `#` does nothing for 0.
+- Only the first `%i` adds 1.
+- `%s` and `%l` read a number as an empty string.
+
+`acs_chars` with an empty value was the same as an absent one after `Decode`.
+An empty one is now not nil, and an absent one is nil (D28).
 
 ## Open questions for Ken
 

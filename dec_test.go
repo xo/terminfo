@@ -19,7 +19,8 @@ func TestCanonicalizeAscChars(t *testing.T) {
 		{"duplicate source after another", []byte("x-q-x+"), []byte("q-x+")},
 		{"shared destination", []byte("x-q-"), []byte("q-x-")},
 		{"identity", []byte("xxqq"), []byte("qqxx")},
-		{"empty", nil, nil},
+		{"absent", nil, nil},
+		{"empty", []byte{}, []byte{}},
 		{"unpaired byte", []byte("q-x"), []byte("q-x")},
 		{"unpaired byte after a repair", []byte("x-q"), []byte("x-q")},
 		{"unpaired byte after sorted pairs", []byte("x|q-y"), []byte("q-x|y")},
@@ -130,6 +131,33 @@ func TestDecodeUnpairedAcsChars(t *testing.T) {
 	}
 	if exp, got := "x-q", string(ti.Strings[AcsChars]); got != exp {
 		t.Errorf("expected acs_chars %q, got: %q", exp, got)
+	}
+}
+
+func TestDecodeEmptyAcsChars(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		offset byte
+		absent bool
+	}{
+		{"empty", 0, false},
+		{"absent", 0xff, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			idx := bytes.Repeat([]byte{0xff}, 2*(AcsChars+1))
+			idx[2*AcsChars], idx[2*AcsChars+1] = test.offset, test.offset
+			names, table := []byte("t\x00"), []byte{0, 0}
+			ti, err := Decode(buildMain(t, [5]int{len(names), 0, 0, AcsChars + 1, len(table)}, slices.Concat(names, idx, table)))
+			if err != nil {
+				t.Fatalf("expected no error, got: %v", err)
+			}
+			if v := ti.Strings[AcsChars]; len(v) != 0 || (v == nil) != test.absent {
+				t.Errorf("expected absent %v, got: %#v", test.absent, v)
+			}
+			if _, ok := ti.StringCapsShort()["acsc"]; ok == test.absent {
+				t.Errorf("expected a key %v, got: %v", !test.absent, ok)
+			}
+		})
 	}
 }
 

@@ -11,16 +11,6 @@ open question at the end of [PLAN.md](PLAN.md).
 
 ## Faults
 
-### B3. %c prints a NUL byte for an int parameter
-
-Source: found on 2026-09-27, with a test that was then removed.
-
-`Printf([]byte("%p1%c"), 65)` returns `"\x00"`, and not `"A"`. `popByte`
-returns 0 for any value that is not a `byte`, and a caller usually passes an
-`int`. `%s` has the same problem: `popString` returns `""` for any value that
-is not a `string`. `ncurses` converts the value. The formatted forms, such as
-`%3c`, use the same functions.
-
 ### B4. Open panics on an empty name
 
 Source: found on 2026-09-27, with a test that was then removed.
