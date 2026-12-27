@@ -1,0 +1,41 @@
+# Publishes a GitHub release when a version tag is pushed. The notes are the
+# message of the tag, so the tag must be an annotated one. "Releases" in
+# AGENTS.md has the steps.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to publish
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # gh release create --notes-from-tag joins the lines of the first
+      # paragraph of the message, so the message goes through a file.
+      - name: publish
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          if [ "$(git cat-file -t "refs/tags/$TAG")" != tag ]; then
+            echo "$TAG is not an annotated tag, so it has no notes"
+            exit 1
+          fi
+          git for-each-ref --format='%(contents)' "refs/tags/$TAG" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag --title "terminfo $TAG" --notes-file "$RUNNER_TEMP/notes.md"

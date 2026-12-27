@@ -19,6 +19,8 @@ These rules hold in every `xo` repository, for every coding agent (D22).
    commit message.
 3. In a Go project, load the `go-pedantry` skill before you write or review
    Go code. A rule in this file wins where the two conflict.
+4. Never put a `Claude-Session:` line, or any other claude.ai session link or ID,
+   in a commit message, a pull request, an issue, a release note or a comment.
 
 `CLAUDE.md` holds one line that imports this file, so that Claude Code and
 every other agent read the same rules. Edit this file, not that one.
@@ -120,6 +122,13 @@ BSD system too, name them in `TERMINFO_TEST_SOURCES`, with a `:` between them:
 ```sh
 TERMINFO_TEST_SOURCES=termcap:terminfo go test -count=1 -run TestSourceMatchesTic .
 ```
+
+## Releases
+
+`.github/workflows/release.yml` publishes a GitHub release when a version tag is
+pushed. The notes are the message of the tag. Write them to a file, and make
+the tag with `git tag -a --cleanup=whitespace -F notes.md vX.Y.Z`. Without
+`--cleanup=whitespace`, git drops each heading.
 
 ## Go conventions
 
