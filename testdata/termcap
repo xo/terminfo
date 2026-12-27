@@ -1,0 +1,72 @@
+# Entries that use each part of the termcap form. TestSourceMatchesTic compares
+# them with what tic of ncurses compiles from this file.
+
+# Each parameter code, and padding at the start.
+codes|every parameter code:\
+	:co#80:li#0x18:it#010:am:bs:\
+	:cl=50\E[H\E[2J:cm=5\E[%i%d;%dH:ch=\E[%i%2G:\
+	:cv=%i%3x:DO=2.5*\E%.:UP=\E%+ :LE=\E%+\040%%:\
+	:cs=\E%r%+ %+ :AL=\E%B%.:DL=\E%D%.:\
+	:DC=\E%>^X^A%+ :IC=\E%n%.:RI=\E%m%d:\
+	:sf=*3\n:do=^J:le=^H:nd=\E[C:\
+	:is=\E1\E2:rs=\E>:if=/usr/share/tabset/vt100:
+
+# More codes: %a, %f, %b, %s, %-, %6, %8, %02, %03 and one that is not a code.
+codes2|less common parameter codes:\
+	:cm=\E%a+c\040%.%a-c\001%.:cs=\E%a=p\101%.%.:\
+	:ch=\E%f%d%b%d:cv=\E%-~:AL=\E%6%d:DL=\E%8%d:\
+	:DC=\E%02:IC=\E%03:RI=\E%q%d:LE=\E%a%d:\
+	:ec=\E%s:UP=\E%a*p\101%d:DO=\E%a/c^B%d:
+
+# The escapes, a name with a '#', and a capability that is not in use.
+escapes|escapes and names:\
+	:so=\E\:\,\^\\:se=^[^?^@:us=\0\177\200\1a:ue=\s\l\e\a:\
+	:#1=\E#1:@7=\E@7:k;=\Ek;:%1=\E%%1:&8=\E&8:!1=\E!1:*4=\E*4:\
+	:.kb=^H:..al=\EL:k10=\Ek10:ZZ=\EZZ:Zb:Zn#12:
+
+# The defaults, and the capabilities that change them.
+delays|padding of the defaults:\
+	:dB#1:dC#2:dN#3:dT#4:bs:pt:i2=\Ei2:rs=\Ers:
+newline|a line feed that is a newline:\
+	:NL:dN#5:nc:bc=^H:
+other|a line feed with another value:\
+	:nl=\ED:bc=\EBC:ns:xr:cr=\r:
+none|a terminal with no default:\
+	:cr@:sf@:do@:nw@:ta@:bl@:kb@:kl@:kd@:le@:it@:pt:
+paper|a terminal that prints on paper:\
+	:hc:os:bl@:
+
+# The keys that "ko" lists. ncurses reads a name only before a ','.
+keys|keys that are capabilities:\
+	:ko=ho,im,cl,ta,xx,ce,nd:ho=3\E[H:im=\E[4h:cl=\E[2J:ce=\EK:nd=\EC:kC=\Ex:
+keys2|two insert keys:\
+	:ko=ic,im,:ic=\E[@:im=\E[4h:
+
+# The line drawing characters.
+acs|the default characters:\
+	:as=\E(0:ae=\E(B:
+acs2|characters of the entry, not in order:\
+	:as=\E(0:ae=\E(B:ac=xxqqjjkk:
+xenix|the characters of XENIX:\
+	:G1=k:G2=l:G3=m:G4=j:GR=t:GL=u:GU=v:GD=w:GH=q:GV=x:GC=n:ac=aa:G5=z:
+aliases|other names of a capability:\
+	:EE=\Em:GS=\E(0:GE=\E(B:HM=\EH:sb=\EM:KA=\Ek10:ma=^Kk:MT:
+
+# Entries that include others. An earlier value wins, and '@' cancels one.
+child|includes another entry:\
+	:li#50:am@:cl@:ZZ@:Zb@:Zn@:is@:tc=middle:
+middle|includes the first entry:\
+	:co#132:Zn#13:tc=codes:
+plus+part|a part of an entry:\
+	:kh=\EOH:
+withpart|an entry with a part:\
+	:co#80:tc=plus+part:
+
+# A comment in the middle of an entry, and an entry with no names but one.
+comment|a comment in an entry:\
+	:co#80:\
+# :li#24:\
+	:li#25:
+bare:am:co#40:
+nodesc|also:\
+	:am:

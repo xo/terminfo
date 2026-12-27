@@ -49,12 +49,17 @@ func run(dest, cache, ver string) error {
 		return err
 	}
 	// load caps file
-	caps, err := load(buf, ver)
+	caps, err := load(buf, ver, "Caps")
+	if err != nil {
+		return err
+	}
+	// load the file that holds the aliases
+	ext, err := load(buf, ver, "Caps-ncurses")
 	if err != nil {
 		return err
 	}
 	// process caps
-	buf, err = processCaps(caps, ver)
+	buf, err = processCaps(caps, ext, ver)
 	if err != nil {
 		return err
 	}
@@ -128,9 +133,9 @@ func get(cache, ver string) ([]byte, error) {
 	return buf, nil
 }
 
-// load extracts a file from a tar.gz.
-func load(buf []byte, ver string) ([]byte, error) {
-	file := fmt.Sprintf("ncurses-%s/include/Caps", ver)
+// load extracts the file name of the include directory from a tar.gz.
+func load(buf []byte, ver, name string) ([]byte, error) {
+	file := fmt.Sprintf("ncurses-%s/include/%s", ver, name)
 	// create gzip reader
 	gr, err := gzip.NewReader(bytes.NewReader(buf))
 	if err != nil {
@@ -164,8 +169,9 @@ func load(buf []byte, ver string) ([]byte, error) {
 	return nil, fmt.Errorf("could not load file %s", file)
 }
 
-// processCaps processes the data in the Caps file.
-func processCaps(capsBuf []byte, ver string) ([]byte, error) {
+// processCaps processes the data in the Caps file, and the aliases in the
+// Caps-ncurses file.
+func processCaps(capsBuf, extBuf []byte, ver string) ([]byte, error) {
 	// create scanner
 	s := bufio.NewScanner(bytes.NewReader(capsBuf))
 	s.Buffer(make([]byte, 1024*1024), 1024*1024)
@@ -174,6 +180,9 @@ func processCaps(capsBuf []byte, ver string) ([]byte, error) {
 	var boolCount, numCount, stringCount int
 	var lastBool, lastNum, lastString string
 	var boolNames, numNames, stringNames []string
+	// the termcap name of each capability, and how to convert its string
+	codes := make(map[string][]string)
+	var kinds []string
 	// process caps
 	var n int
 	for s.Scan() {
@@ -182,6 +191,7 @@ func processCaps(capsBuf []byte, ver string) ([]byte, error) {
 		if len(line) == 0 || strings.HasPrefix(line, "capalias") || strings.HasPrefix(line, "infoalias") {
 			continue
 		}
+		full := line
 		// split line's columns
 		row := make([]string, 8)
 		for i := 0; i < 7; i++ {
@@ -227,6 +237,14 @@ func processCaps(capsBuf []byte, ver string) ([]byte, error) {
 		}
 		fmt.Fprintf(buf, "// The %s [%s, %s] %s capability %s\n%s%s", name, row[0], row[1], typ, formatComment(row[7], prefix, suffix), name, isFirst)
 		*names = append(*names, row[0], row[1])
+		code := row[3]
+		if code == "-" {
+			code = ""
+		}
+		codes[row[2]] = append(codes[row[2]], code)
+		if row[2] == "str" {
+			kinds = append(kinds, termcapKind(row[0], full))
+		}
 		n++
 	}
 	if err := s.Err(); err != nil {
@@ -258,7 +276,50 @@ func processCaps(capsBuf []byte, ver string) ([]byte, error) {
 		}
 		f.WriteString("}\n")
 	}
+	// add termcap names
+	for i, typ := range []string{"bool", "num", "str"} {
+		fmt.Fprintf(f, "// %sCapCodes are the %s termcap names.\nvar %sCapCodes = [...]string{\n", z[i], z[i], z[i])
+		for _, code := range codes[typ] {
+			fmt.Fprintf(f, "%q,\n", code)
+		}
+		f.WriteString("}\n")
+	}
+	f.WriteString("// stringCapKinds say how to convert each termcap string.\nvar stringCapKinds = [...]termcapKind{\n")
+	for _, kind := range kinds {
+		f.WriteString(kind + ",\n")
+	}
+	f.WriteString("}\n")
+	// add aliases
+	for _, a := range [][3]string{
+		{"capalias", "capAliases", "termcap"},
+		{"infoalias", "infoAliases", "terminfo"},
+	} {
+		fmt.Fprintf(f, "// %s are the other %s names of a capability. An empty value marks a name\n// to ignore.\nvar %s = map[string]string{\n", a[1], a[2], a[1])
+		seen := make(map[string]bool)
+		for _, line := range strings.Split(string(extBuf), "\n") {
+			row := strings.Fields(line)
+			if len(row) < 3 || row[0] != a[0] || seen[row[1]] {
+				continue
+			}
+			seen[row[1]] = true
+			fmt.Fprintf(f, "%q: %q,\n", row[1], strings.TrimPrefix(row[2], "IGNORE"))
+		}
+		f.WriteString("}\n")
+	}
 	return f.Bytes(), nil
+}
+
+// termcapKind returns the name of the constant that says how to convert the
+// termcap string of the capability name, as ncurses/tinfo/MKparametrized.sh
+// does from the line of the Caps file.
+func termcapKind(name, line string) string {
+	switch {
+	case strings.HasPrefix(name, "acs_"), strings.HasPrefix(name, "label_format"):
+		return "termcapPlain"
+	case paramRE.MatchString(line):
+		return "termcapParams"
+	}
+	return "termcapPadding"
 }
 
 // formatComment formats comments with prefix and suffix.
@@ -284,6 +345,9 @@ func camel(s string) string {
 func notSpace(r rune) bool {
 	return !unicode.IsSpace(r)
 }
+
+// paramRE matches the mark of a parameter in the description of a capability.
+var paramRE = regexp.MustCompile(`#[0-9]`)
 
 var commentRE = regexp.MustCompile(`^#.*`)
 

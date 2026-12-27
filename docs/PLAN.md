@@ -30,10 +30,10 @@ extended strings. The faults that are still open are in
 ## Direction
 
 The file format has not changed in decades, so the package does not grow new
-features (D14). `Puts` is the one exception (D23). The work is to fix faults,
-to keep up with the `ncurses` releases that the tests run against, and to
-keep the code idiomatic Go. A higher level terminal library belongs in
-another package.
+features (D14). `Puts` (D23) and `OpenSource` (D32) are the exceptions. The
+work is to fix faults, to keep up with the `ncurses` releases that the tests
+run against, and to keep the code idiomatic Go. A higher level terminal
+library belongs in another package.
 
 ## Decisions
 
@@ -64,7 +64,7 @@ the entry says so.
 | [D11](#d11-a-sentinel-error-is-a-constant-of-type-error-decided) | A sentinel error is a constant of type Error | Decided |
 | [D12](#d12-examples-are-in-_examples-which-the-go-command-skips-decided) | Examples are in _examples, which the go command skips | Decided |
 | [D13](#d13-the-decoder-reads-the-32-bit-number-format-decided) | The decoder reads the 32-bit number format | Decided |
-| [D14](#d14-terminfo-does-not-grow-new-features-decided-amended-by-d23) | terminfo does not grow new features | Decided. Amended by D23 |
+| [D14](#d14-terminfo-does-not-grow-new-features-decided-amended-by-d23-amended-by-d32) | terminfo does not grow new features | Decided. Amended by D23. Amended by D32 |
 | [D15](#d15-the-decoder-accepts-an-entry-of-up-to-32768-bytes-as-ncurses-61-does-decided-amends-d7) | The decoder accepts an entry of up to 32768 bytes, as ncurses 6.1 does | Decided. Amends D7 |
 | [D16](#d16-a-lowercase-variable-is-local-to-one-evaluation-and-an-uppercase-variable-is-shared-decided) | A lowercase variable is local to one evaluation, and an uppercase variable is shared | Decided |
 | [D17](#d17-tests-run-in-github-actions-on-the-ncurses-that-ubuntu-ships-decided-amends-d6) | Tests run in GitHub Actions, on the ncurses that Ubuntu ships | Decided. Amends D6 |
@@ -82,6 +82,7 @@ the entry says so.
 | [D29](#d29-load-returns-errfilenotfound-when-no-directory-holds-the-entry-decided) | Load returns ErrFileNotFound when no directory holds the entry | Decided |
 | [D30](#d30-terminfo-takes-no-pull-requests-issues-or-discussions-and-reports-go-to-rline-decided) | terminfo takes no pull requests, issues or discussions, and reports go to rline | Decided |
 | [D31](#d31-printf-keeps-numbers-as-tparm-in-ncurses-does-decided) | Printf keeps numbers as tparm in ncurses does | Decided |
+| [D32](#d32-opensource-reads-the-text-files-of-freebsd-and-netbsd-decided-amends-d14) | OpenSource reads the text files of FreeBSD and NetBSD | Decided. Amends D14 |
 
 ### D1. terminfo is a rewrite of nhooyr/terminfo in idiomatic Go. Decided.
 
@@ -226,7 +227,7 @@ Matt Peterson added the format that pull request 1 calls the "new ncurses
 32 bits and not in 16 bits. Ken merged the pull request. `Decode` reads
 either magic number and sets the width of a number to match.
 
-### D14. terminfo does not grow new features. Decided. Amended by D23.
+### D14. terminfo does not grow new features. Decided. Amended by D23. Amended by D32.
 
 Date: 2021-02-16. Pull request 2.
 
@@ -464,6 +465,43 @@ for every number. A maintainer asked for the behavior of `ncurses` 6.6:
 
 `acs_chars` with an empty value was the same as an absent one after `Decode`.
 An empty one is now not nil, and an absent one is nil (D28).
+
+### D32. OpenSource reads the text files of FreeBSD and NetBSD. Decided. Amends D14.
+
+Date: 2026-12-27. Source: a request of `xo/hail`, whose `tmux` runs on both
+systems.
+
+FreeBSD 14.5 has no directory of compiled entries. It has
+`/usr/share/misc/termcap`, which is text, and a database made from it. NetBSD
+11.1 has `/usr/share/misc/terminfo`, which is text in the source form of
+terminfo, and a database made from it. So `Load` found no entry on either
+system. The maintainer decided to make an exception to D14 for them:
+
+- `OpenSource(file, name)` reads an entry from a text file, in either form. It
+  does not read the two databases, because they hold the same data and each
+  has a format of its own.
+- `Load` reads the two files after the directories, and only when no directory
+  holds the entry. It does not read `$TERMCAP`.
+- An entry can include at most 40 others, to a depth of 64. The text of an entry
+  must be shorter than 128 KiB, and a file can hold at most 16 MiB, because a
+  user can name any file.
+
+The reference is `tic -x` of `ncurses` 6.6 (D3). On 2026-12-27, every entry of
+the `termcap` of FreeBSD 14.5, 1410 names, and of the `terminfo` of NetBSD 11,
+2857 names, was compared with what `tic` compiles. Both files came from the
+public source trees. The values are the same, with two exceptions:
+
+- An entry can cancel an extended bool that it includes, such as `AX@` in the
+  monochrome `cons25-m` of FreeBSD. `tic` loses the `@`. `OpenSource` keeps it.
+- `tic` drops an extended capability when it knows the name with another type.
+  In `termcap`, these are the string `U8` of the `ibm3151` and the bool `KJ` of
+  `kterm`. `OpenSource` keeps them.
+
+`tic` also writes some numbers in a string as a character, such as `%' '` for
+`%{32}`. Both have the same meaning, and `OpenSource` keeps the form of the
+file.
+
+D14 still holds for every other feature.
 
 ## Open questions for Ken
 

@@ -42,6 +42,9 @@ The package can:
   names, and cache it.
 - Decode the legacy format and the 32-bit number format of `ncurses` 6.1, with
   the extended capabilities.
+- Read an entry from a text file, in the source form of terminfo or in that of
+  termcap. FreeBSD and NetBSD have such a file and no directory of compiled
+  entries.
 - Evaluate a parameterized string, such as the value of `cup`.
 - Write a capability with its padding applied, as `tputs` does.
 - Find the color level of the terminal from the environment.
@@ -98,7 +101,15 @@ A capability that holds a padding marker, such as the `$<100/>` in the
 `COLORTERM`, `FORCE_COLOR` and `TERM_PROGRAM` first, then the `max_colors`
 capability of the entry.
 
-`Load` and `Open` return the same `*Terminfo` to every caller. Do not change
+`Load` reads the compiled entries first. When no directory holds the entry, it
+reads `/usr/share/misc/terminfo` and then `/usr/share/misc/termcap`.
+`OpenSource` reads an entry from a text file that you name:
+
+```go
+ti, err := terminfo.OpenSource("/usr/share/misc/termcap", "xterm")
+```
+
+`Load`, `Open` and `OpenSource` return the same `*Terminfo` to every caller. Do not change
 the returned value or its maps.
 
 ## The example

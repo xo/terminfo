@@ -1,0 +1,33 @@
+# Entries that use each part of the terminfo source form. TestSourceMatchesTic
+# compares them with what tic of ncurses compiles from this file.
+
+forms|each form of a capability, with a comma in the name,
+	am, xenl, cols#80, lines#0x18, it#010, colors#0x1000000,
+	cup=\E[%i%p1%d;%p2%dH, clear=\E[H\E[J$<50>,
+	bel=^G, cr=\r, is1=\E\,\^\\\:\s\l\n\t\b\f\e\a, is2=^@\0\200\177^?,
+	sgr=\E[0%?%p1%p3%|%t;7%;
+	    %?%p2%t;4%;m,
+	ind=\n, .ri=\EM, kf1=\EOP, kf63=\E63,
+	auto_left_margin, columns#99, cursor_home=\E[H,
+	kbtab=\E[Z, font0=\E(B,
+	XT, Se=\E[2 q, U8#1, Smulx=\E[4:%p1%dm, tsl=,
+
+short, am, cols#40,
+
+aliases|other|with aliases,
+	am,
+
+box|the characters of AIX,
+	box1=\332\304\277\263\331\300\302\264\301\303\305,
+
+cancels|an entry that cancels,
+	am@, cols@, clear@, XT@, Se@, U8@, use=forms,
+
+first|the first one wins,
+	cols#1, use=second, use=third,
+second|the second,
+	cols#2, lines#2, bel@,
+third|the third,
+	cols#3, lines#3, pb#3, bel=^G, use=fourth,
+fourth|the fourth,
+	pb#4, xmc#4,
