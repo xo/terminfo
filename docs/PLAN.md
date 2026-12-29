@@ -30,10 +30,11 @@ extended strings. The faults that are still open are in
 ## Direction
 
 The file format has not changed in decades, so the package does not grow new
-features (D14). `Puts` (D23), `OpenSource` (D32) and `DecodeSource` (D33) are
-the exceptions. The work is to fix faults, to keep up with the `ncurses`
-releases that the tests run against, and to keep the code idiomatic Go. A
-higher level terminal library belongs in another package.
+features (D14). `Puts` (D23), `OpenSource` (D32), `DecodeSource` (D33) and what
+`tic`, `tput` and `infocmp` need (D34) are the exceptions. The work is to fix
+faults, to keep up with the `ncurses` releases that the tests run against, and
+to keep the code idiomatic Go. A higher level terminal library belongs in
+another package.
 
 ## Decisions
 
@@ -64,7 +65,7 @@ the entry says so.
 | [D11](#d11-a-sentinel-error-is-a-constant-of-type-error-decided) | A sentinel error is a constant of type Error | Decided |
 | [D12](#d12-examples-are-in-_examples-which-the-go-command-skips-decided) | Examples are in _examples, which the go command skips | Decided |
 | [D13](#d13-the-decoder-reads-the-32-bit-number-format-decided) | The decoder reads the 32-bit number format | Decided |
-| [D14](#d14-terminfo-does-not-grow-new-features-decided-amended-by-d23-amended-by-d32) | terminfo does not grow new features | Decided. Amended by D23. Amended by D32 |
+| [D14](#d14-terminfo-does-not-grow-new-features-decided-amended-by-d23-amended-by-d32-amended-by-d34) | terminfo does not grow new features | Decided. Amended by D23. Amended by D32. Amended by D34 |
 | [D15](#d15-the-decoder-accepts-an-entry-of-up-to-32768-bytes-as-ncurses-61-does-decided-amends-d7) | The decoder accepts an entry of up to 32768 bytes, as ncurses 6.1 does | Decided. Amends D7 |
 | [D16](#d16-a-lowercase-variable-is-local-to-one-evaluation-and-an-uppercase-variable-is-shared-decided) | A lowercase variable is local to one evaluation, and an uppercase variable is shared | Decided |
 | [D17](#d17-tests-run-in-github-actions-on-the-ncurses-that-ubuntu-ships-decided-amends-d6) | Tests run in GitHub Actions, on the ncurses that Ubuntu ships | Decided. Amends D6 |
@@ -84,6 +85,7 @@ the entry says so.
 | [D31](#d31-printf-keeps-numbers-as-tparm-in-ncurses-does-decided) | Printf keeps numbers as tparm in ncurses does | Decided |
 | [D32](#d32-opensource-reads-the-text-files-of-freebsd-and-netbsd-decided-amends-d14-amended-by-d33) | OpenSource reads the text files of FreeBSD and NetBSD | Decided. Amends D14. Amended by D33 |
 | [D33](#d33-decodesource-reads-the-same-text-from-memory-decided-amends-d32) | DecodeSource reads the same text from memory | Decided. Amends D32 |
+| [D34](#d34-terminfo-has-what-tic-tput-and-infocmp-need-decided-amends-d14) | terminfo has what tic, tput and infocmp need | Decided. Amends D14 |
 
 ### D1. terminfo is a rewrite of nhooyr/terminfo in idiomatic Go. Decided.
 
@@ -228,7 +230,7 @@ Matt Peterson added the format that pull request 1 calls the "new ncurses
 32 bits and not in 16 bits. Ken merged the pull request. `Decode` reads
 either magic number and sets the width of a number to match.
 
-### D14. terminfo does not grow new features. Decided. Amended by D23. Amended by D32.
+### D14. terminfo does not grow new features. Decided. Amended by D23. Amended by D32. Amended by D34.
 
 Date: 2021-02-16. Pull request 2.
 
@@ -523,6 +525,58 @@ On 2026-12-27, `hail` compared seven terminals on FreeBSD 14.5 and on NetBSD
 `vt100`, `linux` and `ansi`. `OpenSource` of v1.4.0 gave the same bytes for
 `clear`, `cup`, `setaf`, `sgr0`, `smso`, `csr`, `khome` and `kf5`, without the
 padding.
+
+### D34. terminfo has what tic, tput and infocmp need. Decided. Amends D14.
+
+Date: 2026-12-29. Source: a request of `xo/hail`, which has its own `tic`,
+`toe`, `tput` and `infocmp`.
+
+The maintainer decided to add all that `hail` asked for:
+
+- `Encode` returns the compiled file of an entry, with numbers of 16 or 32 bits.
+- `Source` holds a text file. Its `Entries` goes over all entries, and gives
+  the names, the line, the entries to include, and the line of each fault.
+- `BoolCapNameTermcap`, `NumCapNameTermcap` and `StringCapNameTermcap` return
+  the termcap name of a capability.
+- `TermcapString` converts a string to the form of termcap. It returns
+  `ErrNoTermcap` when termcap cannot express the string.
+- `ExtBoolsM` holds the cancelled extended bools. `ResetStaticVars` resets the
+  variables `A` to `Z` of `Printf`. `Printf` accepts a string in the form of
+  termcap, which has no `%p`.
+
+The reference is `ncurses` 6.6 (D3). On 2026-12-29, these were compared:
+
+- `Encode` with each compiled entry of the machine, and with the file that
+  `tic -x` writes for each entry of FreeBSD 14.5 and of NetBSD 11, 4267 names.
+  The files are the same byte for byte, but for the faults of `tic` below.
+- The faults of `Entries` with those that `tic` reports for the same two files
+  and for `testdata/faults`.
+- `TermcapString` with `infocmp -C`, for 199570 strings.
+- `Printf` with `tparm`, for 200000 random strings with no `%p1` to `%p9`, no
+  `%i` and no `%s`. The results are the same.
+
+terminfo does not copy these faults of `ncurses`:
+
+- `tic` loses the `@` of an extended bool, and drops `U8` and `KJ` in some
+  entries. D32 describes both.
+- `tic` writes an extended number over 32767 in 16 bits when no other number
+  needs 32 bits, and so changes the number. `Encode` uses 32 bits.
+- `tparm` swaps the first two parameters at `%i` in a string with no `%p`. For
+  `%i%d;%d` with 4 and 9, it returns `10;5`. `Printf` returns `5;10`.
+- `infocmp -C` does not convert ``%'`'%^``, which is how `tic` writes `%{96}%^`.
+  It also writes `%4d` as `%4`, which termcap does not have. `TermcapString`
+  converts the first, and returns an error for the second.
+
+`Entries` reports what `Decode` skips or guesses. It leaves out the advice of
+`tic`, such as that for a name with an alias, and an unknown code after `%` in a
+termcap string. As `infocmp` does, `TermcapString` drops padding in the middle
+of a string without an error, and does not check the order of the parameters.
+
+Two results of older functions changed. `DecodeSource` now keeps the name of an
+extended capability that an included entry cancels, with no value, as `tic`
+does. `Printf` puts no value on the stack for `%p0`, as `tparm` does.
+
+D14 still holds for every other feature.
 
 ## Open questions for Ken
 

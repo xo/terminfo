@@ -26,11 +26,24 @@ type scanner struct {
 	// first says that the last character was in the first column.
 	first bool
 	sep   byte
+	// line is the number of the first line of the entry.
+	line   int
+	faults []SourceError
 }
 
 // newScanner returns a scanner of the entry in text.
 func newScanner(text []byte) *scanner {
 	return &scanner{buf: text}
+}
+
+// fault adds a fault at the last character.
+func (sc *scanner) fault(name string, err error) {
+	sc.faults = append(sc.faults, SourceError{sc.lineNumber(), name, err})
+}
+
+// lineNumber returns the number of the line of the last character.
+func (sc *scanner) lineNumber() int {
+	return sc.line + bytes.Count(sc.buf[:max(sc.pos-1, 0)], []byte{'\n'})
 }
 
 // next returns the next character, or eof. It skips each comment line, and
@@ -121,18 +134,35 @@ loop:
 	return strings.TrimRight(string(names), " \t,"), sc.sep
 }
 
+// checkNames adds a fault for names that are not valid, as _nc_get_token in
+// ncurses does. A program cannot use a name with white space, a '/' or a
+// character that a shell expands. The last name is a description, and can hold
+// each character, but not be empty.
+func (sc *scanner) checkNames(names string) {
+	list := strings.Split(names, "|")
+	last := len(list) - 1
+	if last > 0 && list[last] == "" {
+		sc.fault("", ErrInvalidNames)
+	}
+	for _, name := range list[:max(last, 1)] {
+		if strings.ContainsAny(name, " \t\r\v\f/$[]!*?") {
+			sc.fault(name, ErrInvalidNames)
+		}
+	}
+}
+
 // lastChar returns the character that is n characters before the last one of
 // the line that is not white space, or 0.
 func (sc *scanner) lastChar(n int) byte {
-	line := bytes.TrimRight(sc.line(), " \t\r\n\v\f")
+	line := bytes.TrimRight(sc.rest(), " \t\r\n\v\f")
 	if len(line) <= n {
 		return 0
 	}
 	return line[len(line)-1-n]
 }
 
-// line returns the rest of the line.
-func (sc *scanner) line() []byte {
+// rest returns the rest of the line.
+func (sc *scanner) rest() []byte {
 	line, _, _ := bytes.Cut(sc.buf[sc.pos:], []byte{'\n'})
 	return line
 }
@@ -144,7 +174,7 @@ func (sc *scanner) startsCaps() bool {
 	if last := sc.lastChar(0); last == '\\' || last == ':' || sc.lastChar(1) == ':' {
 		return false
 	}
-	line := bytes.TrimLeft(sc.line(), " \t\r\v\f")
+	line := bytes.TrimLeft(sc.rest(), " \t\r\v\f")
 	if len(line) == 0 || line[0] < 'a' || line[0] > 'z' {
 		return false
 	}
@@ -168,9 +198,11 @@ func (sc *scanner) startsCaps() bool {
 // token returns the next capability. It reports false at the end of the
 // entry.
 func (sc *scanner) token() (token, bool) {
+	var newline bool
 	for {
 		c := sc.next()
 		for c == '\n' || isBlank(c) {
+			newline = newline || c == '\n'
 			c = sc.next()
 		}
 		c = sc.skipBreak(c)
@@ -189,8 +221,13 @@ func (sc *scanner) token() (token, bool) {
 			return token{}, false
 		}
 		if !isNameStart(byte(c)) { //nolint:gosec // as above
+			sc.fault("", ErrInvalidCharacter)
 			sc.skipTo(sc.sep)
 			continue
+		}
+		if newline && sc.sep == termcapSep {
+			sc.fault("", ErrMissingBackslash)
+			newline = false
 		}
 		if tok := sc.capability(c); !skip {
 			return tok, true
@@ -213,21 +250,27 @@ func (sc *scanner) capability(c int) token {
 	case int(sc.sep):
 		tok.typ = capBool
 	case '@':
-		sc.next()
-		tok.typ, tok.num = capCancel, cancelledNum
+		tok.typ, tok.num = capCancel, cancelledCap
+		if sc.next() != int(sc.sep) {
+			sc.fault(tok.name, ErrMissingSeparator)
+		}
 	case '#':
-		tok.typ, tok.num = capNum, sc.num()
+		tok.typ, tok.num = capNum, sc.num(tok.name)
 	case '=':
-		tok.typ, tok.str = capString, sc.str()
+		tok.typ, tok.str = capString, sc.str(tok.name)
+	default:
+		sc.fault(tok.name, ErrInvalidCharacter)
 	}
 	return tok
 }
 
-// num reads a number, as strtol does with a base of 0. A number that starts
-// with 0x is hexadecimal, and one that starts with 0 is octal.
-func (sc *scanner) num() int {
+// num reads the number of the capability name, as strtol does with a base of 0.
+// A number that starts with 0x is hexadecimal, and one that starts with 0 is
+// octal.
+func (sc *scanner) num(name string) int {
 	var s []byte
-	for c := sc.next(); isAlnum(c); c = sc.next() {
+	c := sc.next()
+	for ; isAlnum(c); c = sc.next() {
 		s = append(s, byte(c)) //nolint:gosec // as above
 	}
 	base := 10
@@ -237,47 +280,66 @@ func (sc *scanner) num() int {
 	case len(s) > 0 && s[0] == '0':
 		base = 8
 	}
-	var n int
+	var n, digits int
 	for _, c := range s {
 		d := digitOf(c)
 		if d >= base {
 			break
 		}
-		n = min(n*base+d, math.MaxInt32)
+		digits++
+		if n = n*base + d; n > math.MaxInt32 {
+			// tic also limits the number
+			sc.fault(name, ErrInvalidNumber)
+			return math.MaxInt32
+		}
+	}
+	if digits == 0 {
+		sc.fault(name, ErrInvalidNumber)
+	}
+	if digits < len(s) || c != int(sc.sep) {
+		sc.fault(name, ErrMissingSeparator)
 	}
 	return n
 }
 
-// str reads the value of a string up to the separator, as _nc_trans_string
+// str reads the string of the capability name up to the separator, as _nc_trans_string
 // does. It does not return nil.
-func (sc *scanner) str() []byte {
+func (sc *scanner) str(name string) []byte {
 	s := []byte{}
 	var last int
-	for c := sc.next(); c != int(sc.sep) && c != eof; c = sc.next() {
+	c := sc.next()
+loop:
+	for ; c != int(sc.sep) && c != eof; c = sc.next() {
 		switch {
 		case c == '\n' && sc.sep == termcapSep:
-			return cString(s)
+			break loop
 		case c == '\n':
 			// a string of terminfo can go on in the next line
 			continue
 		case c == '^' && last != '%':
-			if c = sc.next(); c == eof {
-				return cString(s)
+			if c = sc.next(); c < ' ' || c > '~' {
+				sc.fault(name, ErrInvalidEscape)
+			}
+			if c == eof {
+				break loop
 			}
 			s = append(s, control(byte(c), sc.sep)) //nolint:gosec // as above
 		case c == '\\':
 			var ok bool
-			if s, c, ok = sc.escape(s); !ok {
+			if s, c, ok = sc.escape(name, s); !ok {
 				continue
 			}
 		case sc.first:
 			// the next entry, or text that no capability holds
 			sc.back()
-			return cString(s)
+			break loop
 		default:
 			s = append(s, byte(c)) //nolint:gosec // as above
 		}
 		last = c
+	}
+	if c != int(sc.sep) {
+		sc.fault(name, ErrMissingSeparator)
 	}
 	return cString(s)
 }
@@ -293,13 +355,16 @@ func control(c, sep byte) byte {
 	return c
 }
 
-// escape reads the rest of an escape that starts with a backslash, and adds
-// its value to s. It returns the last character that it read. It reports false
+// escape reads the rest of an escape that starts with a backslash in the string
+// of the capability name, and adds its value to s. It returns the last character that it read. It reports false
 // when the escape has no value, as at the end of a line.
-func (sc *scanner) escape(s []byte) ([]byte, int, bool) {
+func (sc *scanner) escape(name string, s []byte) ([]byte, int, bool) {
 	c := sc.next()
 	switch {
-	case c == eof, c == '\n':
+	case c == eof:
+		sc.fault(name, ErrInvalidEscape)
+		return s, c, false
+	case c == '\n':
 		return s, c, false
 	case isOctal(c):
 		n := c - '0'
@@ -310,6 +375,9 @@ func (sc *scanner) escape(s []byte) ([]byte, int, bool) {
 			if !isDigit(byte(c)) { //nolint:gosec // as above
 				sc.back()
 				break
+			}
+			if !isOctal(c) {
+				sc.fault(name, ErrInvalidEscape)
 			}
 			n = n*8 + c - '0'
 		}
@@ -341,6 +409,9 @@ func (sc *scanner) escape(s []byte) ([]byte, int, bool) {
 		b = '\n'
 	case 's':
 		b = ' '
+	case '\\', '^', ',', ':', '|':
+	default:
+		sc.fault(name, ErrInvalidEscape)
 	}
 	return append(s, b), c, true
 }

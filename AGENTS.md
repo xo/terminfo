@@ -37,8 +37,10 @@ Do not open a pull request, an issue or a discussion on `xo/terminfo`.
 | about to decide something that is not written down | "Open questions for Ken" at the end of [docs/PLAN.md](docs/PLAN.md). Ask Ken |
 | looking for work that is known and not done | [docs/BACKLOG.md](docs/BACKLOG.md) |
 | changing how a file is decoded | `dec.go` and `terminfo.go`, then D3, D13 and D15 |
-| changing how a text file is read | `source.go`, `scan.go` and `termcap.go`, then D32 |
-| changing how a parameterized string is evaluated | `param.go` and `stack.go`, then D9 and D16 |
+| changing how a text file is read | `source.go`, `scan.go` and `termcap.go`, then D32 and D34 |
+| changing how a compiled file is written | `enc.go`, then D34 |
+| changing the conversion to termcap | `infocap.go`, then D34 |
+| changing how a parameterized string is evaluated | `param.go` and `stack.go`, then D9, D16 and D34 |
 | changing a capability name or constant | `gen.go`, then D4 and D26. Never edit `capvals.go` by hand |
 | changing color detection | `color.go`, then D10 and D24 |
 | changing how padding is written | `Puts` in `terminfo.go`, then D23 |
@@ -67,15 +69,18 @@ repository first, such as "dbmeta D110" or "tblfmt D37".
 - `load.go` holds `Load` and `LoadFromEnv`. `Load` searches the directories
   that terminfo(5) names, and caches each entry that it opens (D5). A caller
   must not change a cached entry (D27).
+- `enc.go` holds `Encode`, which writes the compiled file format (D34).
 - `source.go`, `scan.go` and `termcap.go` hold `OpenSource` and `DecodeSource`,
   which read an entry from text in the source form of terminfo or in that of
-  termcap (D32, D33). `scan.go` splits an entry into capabilities, and `termcap.go` converts
-  the strings of termcap. `Load` reads such a file when no directory holds the
-  entry.
+  termcap (D32, D33). `Source` goes over all entries of a file, with their
+  faults (D34). `scan.go` splits an entry into capabilities, and `termcap.go`
+  converts the strings of termcap. `Load` reads such a file when no directory
+  holds the entry.
+- `infocap.go` holds `TermcapString`, which converts a string to termcap (D34).
 - `param.go` and `stack.go` evaluate a parameterized string, such as the
   value of `cup`. `Printf` and `Fprintf` are the exported entry points.
 - `color.go` holds `ColorLevel` and `ColorLevelFromEnv` (D10).
-- `caps.go` returns the long and short name of each capability.
+- `caps.go` returns the long, short and termcap name of each capability.
 - `capvals.go` holds the capability constants and names, and the termcap names.
   `gen.go` writes it from the `Caps` and `Caps-ncurses` files of `ncurses` 6.6
   (D4, D26). The file says

@@ -92,3 +92,41 @@ func FuzzPrintf(f *testing.F) {
 		}
 	})
 }
+
+// TestPrintfTermcap checks strings in the form of termcap. The values are what
+// tparm of ncurses 6.6 returns, but for the ones with a comment.
+func TestPrintfTermcap(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		z      string
+		params []any
+		want   string
+	}{
+		{"%d;%d", []any{4, 9}, "4;9"},
+		{"%i%d", []any{4, 9}, "5"},
+		{"%d;%d;%d", []any{4, 9, 65}, "4;9;0"},
+		{"%2d/%:-4d|", []any{4, 9}, " 4/9   |"},
+		{"%d%%p1", []any{4}, "4%p1"},
+		{"%c%d", []any{65, 9}, "A9"},
+		{"%+%d", []any{4, 9}, "13"},
+		{"%~%d %d", []any{4, 9}, "-5 9"},
+		{"%{7}%d %d", []any{4, 9}, "7 4"},
+		{"%'a'%d %d %d", []any{4, 9}, "97 4 9"},
+		{"%'a'%d%?%tx%ey%;", []any{4, 9}, "97y"},
+		{"%?%d%t%d%;", []any{4, 9}, "40"},
+		{"%gY%d", []any{4}, "0"},
+		{"%d%p1%d", []any{4, 9}, "04"},
+		{"%p0%d", []any{4, 9}, "0"},
+		{"%d", nil, "0"},
+		{"%", []any{4}, ""},
+		// ncurses writes 10;5 and 4;5, because it swaps the parameters at %i
+		{"\x1b[%i%d;%dH", []any{4, 9}, "\x1b[5;10H"},
+		{"%d;%i%d", []any{4, 9}, "4;10"},
+		// ncurses cannot tell the type of a parameter here, and writes "|"
+		{"%s|%s", []any{"a", "b"}, "a|b"},
+	} {
+		if got := Printf([]byte(tc.z), tc.params...); got != tc.want {
+			t.Errorf("%q: expected %q, got: %q", tc.z, tc.want, got)
+		}
+	}
+}

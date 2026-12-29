@@ -30,7 +30,10 @@ func main() {
 	fmt.Printf("#\tReconstructed via %s from file: %s\n", strings.TrimPrefix(os.Args[0], "./"), ti.File)
 	fmt.Printf("%s,\n", strings.TrimSpace(strings.Join(ti.Names, "|")))
 
-	process(ti.BoolCaps, ti.ExtBoolCaps, ti.BoolsM, terminfo.BoolCapName, nil, nil)
+	process(
+		ti.BoolCaps, ti.ExtBoolCaps, ti.BoolsM, terminfo.BoolCapName, nil,
+		missingNames(ti.ExtBoolsM, func(i int) string { return string(ti.ExtBoolNames[i]) }),
+	)
 	process(
 		ti.NumCaps, ti.ExtNumCaps, ti.NumsM, terminfo.NumCapName,
 		func(v any) string { return fmt.Sprintf("#%d", v) }, nil,

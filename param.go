@@ -23,6 +23,9 @@ type parametizer struct {
 	skipElse bool
 	// incremented is set after the first %i.
 	incremented bool
+	// termcap is the count of the parameters that were on the stack from the
+	// start, for a string in the form of termcap.
+	termcap int
 	// buf is the result buffer.
 	buf *bytes.Buffer
 	// params are the parameters to interpolate.
@@ -55,7 +58,7 @@ func newParametizer(z []byte) *parametizer {
 
 // reset resets the parametizer.
 func (p *parametizer) reset() {
-	p.pos, p.nest, p.skipElse, p.incremented = 0, 0, false, false
+	p.pos, p.nest, p.skipElse, p.incremented, p.termcap = 0, 0, false, false, 0
 	p.s.reset()
 	p.buf.Reset()
 	p.params, p.vars = [9]any{}, [26]any{}
@@ -205,12 +208,9 @@ func (p *parametizer) scanCodeFn() stateFn { //nolint:gocyclo // one case for ea
 		p.s.push(^p.s.popInt())
 	case 'i':
 		// as in ncurses, only the first %i counts
-		for i := range p.params[:2] {
-			if n, ok := p.params[i].(int); ok && !p.incremented {
-				p.params[i] = n + 1
-			}
+		if !p.incremented {
+			p.increment()
 		}
-		p.incremented = true
 	case '?', ';':
 	case 't':
 		return p.scanThenFn
@@ -220,6 +220,23 @@ func (p *parametizer) scanCodeFn() stateFn { //nolint:gocyclo // one case for ea
 	}
 	p.pos++
 	return p.scanTextFn
+}
+
+// increment adds 1 to the first two parameters, when they are numbers.
+func (p *parametizer) increment() {
+	p.incremented = true
+	for i := range p.params[:2] {
+		n, ok := p.params[i].(int)
+		if !ok {
+			continue
+		}
+		p.params[i] = n + 1
+		// parameter 1 is at the top of the stack in the form of termcap,
+		// unless a code took it. ncurses swaps the two here
+		if j := p.termcap - 1 - i; j >= 0 && j < len(p.s) {
+			p.s[j] = n + 1
+		}
+	}
 }
 
 // maxFormatWidth is the largest width or precision that a format can ask
@@ -295,8 +312,6 @@ func (p *parametizer) pushParamFn() stateFn {
 	}
 	if ai := int(ch - '1'); ai >= 0 && ai < len(p.params) {
 		p.s.push(p.params[ai])
-	} else {
-		p.s.push(0)
 	}
 	// skip the parameter digit
 	p.pos++
@@ -417,9 +432,86 @@ func (p *parametizer) skipElseFn() stateFn {
 	return p.skipTextFn
 }
 
+// termcapParamCount returns the count of the parameters that z takes in the
+// form of termcap, as _nc_tparm_analyze in ncurses/tinfo/lib_tparm.c does. In
+// that form a code such as %d takes the next parameter, and there is no %p. The
+// count is 0 for a string with %p, and at most 2.
+func termcapParamCount(z []byte) int {
+	// level is the count of the values on the stack, less 1
+	level, count := -1, 0
+	bump := func() {
+		if level < 0 && count < 2 {
+			count++
+		}
+	}
+	for i := 0; i < len(z); i++ {
+		if z[i] != '%' {
+			continue
+		}
+		i = skipFormat(z, i+1)
+		if i >= len(z) {
+			break
+		}
+		switch z[i] {
+		case 'p':
+			if i++; i < len(z) && z[i] >= '1' && z[i] <= '9' {
+				return 0
+			}
+			level++
+		case 'd', 'o', 'x', 'X', 'c':
+			bump()
+			level--
+		case 'l', 's', '!', '~':
+			bump()
+		case '+', '-', '*', '/', 'm', 'A', 'O', '&', '|', '^', '=', '<', '>':
+			bump()
+			level--
+		case 'P':
+			i++
+		case 'g':
+			level++
+			i++
+		case '\'':
+			level++
+			i += 2
+		case '{':
+			level++
+		}
+	}
+	return count
+}
+
+// skipFormat returns the place of the first byte from i on that is not part of
+// a format such as %:-5d.
+func skipFormat(z []byte, i int) int {
+	var minus bool
+	for ; i < len(z); i++ {
+		switch c := z[i]; {
+		case c == ':':
+			minus = true
+		case c == '#', c == ' ', c == '.', isDigit(c), c == '-' && minus:
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// ResetStaticVars sets the static variables A to Z of Printf to 0. A string
+// sets one with %PA and reads it with %gA, and it keeps its value until another
+// string sets it. A program such as tic resets them before it checks an entry.
+func ResetStaticVars() {
+	staticVars.Lock()
+	defer staticVars.Unlock()
+	staticVars.vars = [26]any{}
+}
+
 // Printf evaluates a parameterized terminfo value z, interpolating params, as
 // tparm in ncurses does. A parameter is a string, or a number of the type int,
 // int32 or byte. A bool counts as 1 or 0, and any other type as 0.
+//
+// A string with no %p can have the form of termcap, such as "\x1b[%i%d;%dH".
+// There, each code takes the next of the first two parameters.
 func Printf(z []byte, params ...any) string {
 	p := newParametizer(z)
 	defer p.reset()
@@ -427,6 +519,12 @@ func Printf(z []byte, params ...any) string {
 	// later to skip checks and its faster
 	for i := 0; i < len(p.params) && i < len(params); i++ {
 		p.params[i] = params[i]
+	}
+	if len(params) != 0 {
+		p.termcap = termcapParamCount(z)
+		for i := p.termcap - 1; i >= 0; i-- {
+			p.s.push(p.params[i])
+		}
 	}
 	return p.exec()
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"os"
 	"slices"
@@ -28,9 +29,6 @@ const (
 	terminfoSep = ','
 	termcapSep  = ':'
 )
-
-// cancelledNum is the value of a cancelled num capability.
-const cancelledNum = -2
 
 // OpenSource reads the entry name from a file that holds terminal
 // descriptions as text. The file can hold the source form of terminfo(5), as
@@ -92,31 +90,101 @@ func DecodeSource(buf []byte, name string) (*Terminfo, error) {
 	if len(buf) > maxSourceLength {
 		return nil, ErrInvalidFileSize
 	}
-	s := newSource(buf)
-	e, err := s.resolve(name, 0)
-	if err != nil {
-		return nil, err
-	}
-	return e.terminfo(), nil
+	return newSource(buf).Decode(name)
 }
 
-// source is a source file. It decodes each entry when it is first needed.
-type source struct {
-	// text holds the text of each entry, by each of its names.
-	text map[string][]byte
+// Source holds the text of a file of terminal descriptions, which OpenSource
+// also reads. Use it to go over all entries of a file, or to decode more than
+// one of them. Only one goroutine at a time can use a Source.
+type Source struct {
+	entries []sourceText
+	// index holds the place in entries of each name.
+	index map[string]int
 	// done holds each entry that is decoded, with the entries that it
 	// includes. A nil value marks an entry that is not finished yet.
-	done map[string]*sourceEntry
+	done map[int]*sourceEntry
 }
 
-// newSource finds the entries in buf. When two entries have the same name, the
-// first one wins.
-func newSource(buf []byte) *source {
-	s := &source{
-		text: make(map[string][]byte),
-		done: make(map[string]*sourceEntry),
+// sourceText is the text of one entry.
+type sourceText struct {
+	text []byte
+	// line is the number of its first line in the file.
+	line int
+}
+
+// SourceEntry describes one entry of a Source, without the entries that it
+// includes. Source.Decode gives its capabilities.
+type SourceEntry struct {
+	// Names are the names of the entry. The last one is the description of
+	// the terminal, when there is more than one.
+	Names []string
+	// Line is the number of the first line of the entry. The first line of
+	// a file is 1.
+	Line int
+	// Uses are the entries to include, in the order of the text. An entry of
+	// that name can be missing from the Source.
+	Uses []SourceUse
+	// Errors are the faults in the text, in the order of the text.
+	Errors []SourceError
+}
+
+// SourceUse is a "use" or "tc" capability, which includes another entry.
+type SourceUse struct {
+	// Name is the name of the entry to include.
+	Name string
+	// Line is the number of the line of the capability.
+	Line int
+}
+
+// SourceError is a fault in the text of an entry. The rest of the entry stays
+// valid, and Source.Decode skips the part at fault or makes the best of it, as
+// tic does.
+type SourceError struct {
+	// Line is the number of the line of the fault. For a capability of more
+	// than one line, it can be the last of them.
+	Line int
+	// Name is the name of the capability at fault, or "" when the text is no
+	// capability. For ErrInvalidNames, it is the name of the terminal.
+	Name string
+	// Err says what the fault is. It is one of the errors of this package:
+	// ErrInvalidNames, ErrInvalidCharacter, ErrInvalidEscape,
+	// ErrInvalidNumber, ErrInvalidType, ErrInvalidUse, ErrMissingBackslash
+	// or ErrMissingSeparator.
+	Err error
+}
+
+// Error satisfies the error interface.
+func (f SourceError) Error() string {
+	if f.Name == "" {
+		return fmt.Sprintf("line %d: %v", f.Line, f.Err)
 	}
-	start := -1
+	return fmt.Sprintf("line %d: %s: %v", f.Line, f.Name, f.Err)
+}
+
+// Unwrap returns f.Err.
+func (f SourceError) Unwrap() error {
+	return f.Err
+}
+
+// NewSource finds the entries in buf, which holds the contents of a file that
+// OpenSource reads. The Source keeps buf, so a caller must not change buf while
+// the Source is in use. NewSource returns ErrInvalidFileSize when buf is too
+// large.
+func NewSource(buf []byte) (*Source, error) {
+	if len(buf) > maxSourceLength {
+		return nil, ErrInvalidFileSize
+	}
+	return newSource(buf), nil
+}
+
+// newSource is NewSource for a buffer that is not too large. When two entries
+// have the same name, the first one wins.
+func newSource(buf []byte) *Source {
+	s := &Source{
+		index: make(map[string]int),
+		done:  make(map[int]*sourceEntry),
+	}
+	start, startLine := -1, 0
 	add := func(end int) {
 		if start == -1 {
 			return
@@ -124,16 +192,17 @@ func newSource(buf []byte) *source {
 		text := buf[start:end]
 		names, _ := newScanner(text).names()
 		for name := range strings.SplitSeq(names, "|") {
-			if _, ok := s.text[name]; !ok {
-				s.text[name] = text
+			if _, ok := s.index[name]; !ok {
+				s.index[name] = len(s.entries)
 			}
 		}
+		s.entries = append(s.entries, sourceText{text, startLine})
 	}
-	for pos := 0; pos < len(buf); {
+	for pos, line := 0, 1; pos < len(buf); line++ {
 		// an entry starts at a name in the first column
 		if c := buf[pos]; c != '#' && isNameStart(c) {
 			add(pos)
-			start = pos
+			start, startLine = pos, line
 		}
 		i := bytes.IndexByte(buf[pos:], '\n')
 		if i == -1 {
@@ -145,38 +214,80 @@ func newSource(buf []byte) *source {
 	return s
 }
 
+// Entries goes over the entries in the order of the text. It gives each entry,
+// also one with the names of an earlier entry, which Decode does not reach.
+// Text before the first entry belongs to none.
+func (s *Source) Entries() iter.Seq[SourceEntry] {
+	return func(yield func(SourceEntry) bool) {
+		for _, t := range s.entries {
+			e := parseEntry(t)
+			if !yield(SourceEntry{
+				Names:  strings.Split(e.names, "|"),
+				Line:   t.line,
+				Uses:   e.uses,
+				Errors: e.faults,
+			}) {
+				return
+			}
+		}
+	}
+}
+
+// Decode decodes the entry name, as DecodeSource does.
+func (s *Source) Decode(name string) (*Terminfo, error) {
+	if name == "" {
+		return nil, ErrEmptyTermName
+	}
+	e, err := s.resolve(name, 0)
+	if err != nil {
+		return nil, err
+	}
+	return e.terminfo(), nil
+}
+
 // resolve decodes the entry name, and merges the entries that it includes.
-func (s *source) resolve(name string, depth int) (*sourceEntry, error) {
-	text, ok := s.text[name]
+func (s *Source) resolve(name string, depth int) (*sourceEntry, error) {
+	i, ok := s.index[name]
 	switch {
 	case !ok && depth == 0:
 		return nil, ErrFileNotFound
 	case !ok, depth > maxUseDepth:
 		return nil, fmt.Errorf("including %s: %w", name, ErrInvalidUse)
 	}
-	if e, ok := s.done[name]; ok {
-		if e == nil {
-			// the entry includes itself
+	if e, ok := s.done[i]; ok {
+		if e == nil || depth+e.height > maxUseDepth {
+			// the entry includes itself, or is too deep from here
 			return nil, fmt.Errorf("including %s: %w", name, ErrInvalidUse)
 		}
 		return e, nil
 	}
-	if len(text) >= maxSourceEntry {
+	if len(s.entries[i].text) >= maxSourceEntry {
 		return nil, ErrInvalidFileSize
 	}
-	s.done[name] = nil
-	own := parseEntry(text)
+	s.done[i] = nil
+	e, err := s.include(parseEntry(s.entries[i]), depth)
+	if err != nil {
+		// another entry that includes this one can have a lower depth
+		delete(s.done, i)
+		return nil, err
+	}
+	s.done[i] = e
+	return e, nil
+}
+
+// include returns own with the entries that it includes.
+func (s *Source) include(own *sourceEntry, depth int) (*sourceEntry, error) {
 	e := own.clone()
 	// the last one goes first, so that an earlier one replaces its values
 	for _, use := range slices.Backward(own.uses) {
-		from, err := s.resolve(use, depth+1)
+		from, err := s.resolve(use.Name, depth+1)
 		if err != nil {
 			return nil, err
 		}
 		e.merge(from)
+		e.height = max(e.height, from.height+1)
 	}
 	e.merge(own)
-	s.done[name] = e
 	return e, nil
 }
 
@@ -200,8 +311,11 @@ const (
 type extCap struct {
 	typ       capType
 	cancelled bool
-	num       int
-	str       []byte
+	// absent is set when an included entry cancels the capability. tic keeps
+	// the name of such a capability in the compiled entry.
+	absent bool
+	num    int
+	str    []byte
 }
 
 // sourceEntry is an entry of a source file.
@@ -212,13 +326,17 @@ type sourceEntry struct {
 	// bools holds true for a present capability, and false for a cancelled
 	// one.
 	bools map[int]bool
-	// nums holds cancelledNum for a cancelled capability.
+	// nums holds cancelledCap for a cancelled capability.
 	nums map[int]int
 	// strs holds nil for a cancelled capability.
 	strs map[int][]byte
 	exts map[string]extCap
-	// uses are the names of the entries to include.
-	uses []string
+	// uses are the entries to include.
+	uses []SourceUse
+	// faults are the faults in the text.
+	faults []SourceError
+	// height is the depth of the entries that this one includes.
+	height int
 }
 
 // clone returns a copy of e.
@@ -238,16 +356,24 @@ func (e *sourceEntry) clone() *sourceEntry {
 // cancelled. One that from cancels becomes absent.
 func (e *sourceEntry) merge(from *sourceEntry) {
 	mergeCaps(e.bools, from.bools, func(v bool) bool { return !v })
-	mergeCaps(e.nums, from.nums, func(v int) bool { return v == cancelledNum })
+	mergeCaps(e.nums, from.nums, func(v int) bool { return v == cancelledCap })
 	mergeCaps(e.strs, from.strs, func(v []byte) bool { return v == nil })
-	// a name that e cancels has no type until an included entry gives it one
 	for name, v := range from.exts {
-		if cur, ok := e.exts[name]; ok && cur.cancelled && !v.cancelled {
-			cur.typ = v.typ
-			e.exts[name] = cur
+		cur, ok := e.exts[name]
+		switch {
+		case ok && cur.cancelled:
+			// a name that e cancels has no type until an included entry gives
+			// it one
+			if !v.cancelled {
+				cur.typ = v.typ
+				e.exts[name] = cur
+			}
+		case v.cancelled:
+			e.exts[name] = extCap{typ: v.typ, absent: true, num: absentCap}
+		case !ok || !v.absent:
+			e.exts[name] = v
 		}
 	}
-	mergeCaps(e.exts, from.exts, func(v extCap) bool { return v.cancelled })
 }
 
 // mergeCaps puts the values of from into to.
@@ -270,11 +396,12 @@ func (e *sourceEntry) terminfo() *Terminfo {
 		Names:          strings.Split(e.names, "|"),
 		Bools:          make(map[int]bool),
 		BoolsM:         make(map[int]bool),
-		Nums:           e.nums,
+		Nums:           maps.Clone(e.nums),
 		NumsM:          make(map[int]bool),
 		Strings:        make(map[int][]byte),
 		StringsM:       make(map[int]bool),
 		ExtBools:       make(map[int]bool),
+		ExtBoolsM:      make(map[int]bool),
 		ExtBoolNames:   make(map[int][]byte),
 		ExtNums:        make(map[int]int),
 		ExtNumNames:    make(map[int][]byte),
@@ -290,7 +417,7 @@ func (e *sourceEntry) terminfo() *Terminfo {
 		}
 	}
 	for i, v := range e.nums {
-		if v == cancelledNum {
+		if v == cancelledCap {
 			ti.NumsM[i] = true
 		}
 	}
@@ -299,7 +426,7 @@ func (e *sourceEntry) terminfo() *Terminfo {
 		case v == nil:
 			ti.StringsM[i] = true
 		case i == AcsChars:
-			ti.Strings[i] = canonicalizeAscChars(v)
+			ti.Strings[i], ti.acs = canonicalizeAscChars(v), v
 		default:
 			ti.Strings[i] = v
 		}
@@ -308,16 +435,20 @@ func (e *sourceEntry) terminfo() *Terminfo {
 		switch v := e.exts[name]; v.typ {
 		case capBool:
 			i := len(ti.ExtBoolNames)
-			ti.ExtBools[i], ti.ExtBoolNames[i] = !v.cancelled, []byte(name)
+			ti.ExtBools[i], ti.ExtBoolNames[i] = !v.cancelled && !v.absent, []byte(name)
+			if v.cancelled {
+				ti.ExtBoolsM[i] = true
+			}
 		case capNum:
 			i := len(ti.ExtNumNames)
 			ti.ExtNums[i], ti.ExtNumNames[i] = v.num, []byte(name)
 		case capString:
 			i := len(ti.ExtStringNames)
 			ti.ExtStringNames[i] = []byte(name)
-			if v.cancelled {
+			switch {
+			case v.cancelled:
 				ti.ExtStringsM[i] = true
-			} else {
+			case !v.absent:
 				ti.ExtStrings[i] = v.str
 			}
 		case capInvalid, capCancel:
@@ -327,11 +458,13 @@ func (e *sourceEntry) terminfo() *Terminfo {
 	return ti
 }
 
-// parseEntry parses the text of one entry, as _nc_parse_entry in
+// parseEntry parses one entry, as _nc_parse_entry in
 // ncurses/tinfo/parse_entry.c does. It skips a capability that is not valid.
-func parseEntry(text []byte) *sourceEntry {
-	sc := newScanner(text)
+func parseEntry(t sourceText) *sourceEntry {
+	sc := newScanner(t.text)
+	sc.line = t.line
 	names, sep := sc.names()
+	sc.checkNames(names)
 	e := &sourceEntry{
 		names: names,
 		sep:   sep,
@@ -346,13 +479,18 @@ func parseEntry(text []byte) *sourceEntry {
 			break
 		}
 		if tok.name == "use" || tok.name == "tc" {
-			if len(tok.str) != 0 && len(e.uses) < maxUses {
-				e.uses = append(e.uses, string(tok.str))
+			if !isUseName(tok.str) || len(e.uses) == maxUses {
+				sc.fault(tok.name, ErrInvalidUse)
+				continue
 			}
+			e.uses = append(e.uses, SourceUse{string(tok.str), sc.lineNumber()})
 			continue
 		}
-		e.add(tok)
+		if !e.add(tok) {
+			sc.fault(tok.name, ErrInvalidType)
+		}
 	}
+	e.faults = sc.faults
 	if sep == termcapSep {
 		e.finishTermcap()
 	} else {
@@ -361,21 +499,34 @@ func parseEntry(text []byte) *sourceEntry {
 	return e
 }
 
-// add adds the capability tok to e.
-func (e *sourceEntry) add(tok token) {
+// isUseName reports whether name can be the name of an entry to include, as
+// valid_entryname in ncurses/tinfo/parse_entry.c does.
+func isUseName(name []byte) bool {
+	for i, c := range name {
+		if c <= ' ' || c > '~' || strings.IndexByte(`/\|=,:`, c) != -1 || i > 0 && (c == '#' || c == '@') {
+			return false
+		}
+	}
+	return len(name) != 0
+}
+
+// add adds the capability tok to e. It reports false when the type of tok is
+// not that of the capability.
+func (e *sourceEntry) add(tok token) bool {
 	typ, i, ok := e.lookup(tok)
 	switch {
 	case !ok:
 		e.addExt(tok)
-		return
+		return true
 	case typ == capInvalid:
 		// a name to ignore
-		return
+		return true
 	case tok.typ == capBool && typ == capString:
 		// a string with no "=" is empty
 		tok.str = []byte{}
 	case tok.typ != capCancel && tok.typ != typ:
-		return
+		// the scanner has a fault for text with no type
+		return tok.typ == capInvalid
 	}
 	switch cancel := tok.typ == capCancel; typ {
 	case capBool:
@@ -394,6 +545,7 @@ func (e *sourceEntry) add(tok token) {
 	case capInvalid, capCancel:
 		// lookup gives neither of these
 	}
+	return true
 }
 
 // addExt adds the extended capability tok to e.
@@ -407,7 +559,7 @@ func (e *sourceEntry) addExt(tok token) {
 		if v, ok := e.exts[tok.name]; ok {
 			typ = v.typ
 		}
-		e.exts[tok.name] = extCap{typ: typ, cancelled: true, num: cancelledNum}
+		e.exts[tok.name] = extCap{typ: typ, cancelled: true, num: cancelledCap}
 	case capBool, capNum, capString:
 		if e.sep == termcapSep && tok.typ == capString {
 			tok.str = convertTermcap(tok.str, termcapPadding)

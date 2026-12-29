@@ -31,3 +31,12 @@ third|the third,
 	cols#3, lines#3, pb#3, bel=^G, use=fourth,
 fourth|the fourth,
 	pb#4, xmc#4,
+
+# An entry that includes "part" has the names of the extended capabilities that
+# "part" cancels, with no value.
+part|cancels extended capabilities,
+	XT@, Se@, U8@, bel@, use=forms,
+whole|includes a cancelled capability,
+	am, Smulx=\E[4m, use=part,
+whole2|includes it after the same names,
+	Se=\E[0 q, use=part, use=forms,

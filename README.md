@@ -45,7 +45,10 @@ The package can:
 - Read an entry from a text file, in the source form of terminfo or in that of
   termcap. FreeBSD and NetBSD have such a file and no directory of compiled
   entries.
+- Go over all entries of such a text file, and report each fault in it.
+- Write an entry as a compiled file, as `tic` does.
 - Evaluate a parameterized string, such as the value of `cup`.
+- Convert a string to the form of termcap.
 - Write a capability with its padding applied, as `tputs` does.
 - Find the color level of the terminal from the environment.
 
@@ -112,8 +115,40 @@ ti, err := terminfo.OpenSource("/usr/share/misc/termcap", "xterm")
 `DecodeSource` does the same with text that is in memory, as `Decode` does with
 a compiled entry. Neither uses the cache.
 
-`Load`, `Open` and `OpenSource` return the same `*Terminfo` to every caller. Do not change
-the returned value or its maps.
+`Load`, `Open` and `OpenSource` return the same `*Terminfo` to every caller. Do
+not change the returned value or its maps.
+
+## Compiling a text file
+
+`NewSource` reads a whole text file from memory. `Entries` goes over its
+entries, and gives the names, the line, the entries to include and the faults
+of each one. `Decode` gives the capabilities of an entry, and `Encode` returns
+the bytes of the compiled file:
+
+```go
+src, err := terminfo.NewSource(buf)
+if err != nil {
+	log.Fatal(err)
+}
+for e := range src.Entries() {
+	for _, err := range e.Errors {
+		log.Printf("%s: %v", e.Names[0], err)
+	}
+	ti, err := src.Decode(e.Names[0])
+	if err != nil {
+		log.Fatal(err)
+	}
+	data, err := ti.Encode()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(e.Names[0], len(data))
+}
+```
+
+An entry can hold a fault and still be useful, so `Decode` returns no error for
+one. `TermcapString` converts one string to the form of termcap, and returns
+`ErrNoTermcap` when termcap cannot express it.
 
 ## The example
 

@@ -335,8 +335,8 @@ func (e *sourceEntry) delayed(s string, i int) []byte {
 func (e *sourceEntry) finishTermcap() {
 	// an entry that includes another one gets the defaults from it, and one
 	// with a '+' in its name is only for others to include
-	base := strings.Contains(e.names, "+") || slices.ContainsFunc(e.uses, func(use string) bool {
-		return !strings.Contains(use, "+")
+	base := strings.Contains(e.names, "+") || slices.ContainsFunc(e.uses, func(use SourceUse) bool {
+		return !strings.Contains(use.Name, "+")
 	})
 	if !base {
 		e.addTermcapDefaults()

@@ -1,0 +1,67 @@
+# Entries with a fault of each kind. TestFaultsMatchTic compares the line of
+# each fault with what tic of ncurses reports for this file.
+
+good|an entry with no fault,
+	am, cols#80, bel=^G,
+
+good2|a termcap entry with no fault:\
+	:am:co#80:bl=^G:\
+	:.kb=\q:
+bad name|spaced name,
+	am,
+sl/ash|a slash in a name,
+	am,
+st*r|a star in a name,
+	am,
+empty||,
+	am,
+
+chars|text that is no capability,
+	am, ?bad, cols#80,
+	lines&24, =, it#8,
+
+number|numbers,
+	cols#, lines#0x, it#12z, xmc#99999999999,
+	pb#-5, lm#4 ,
+
+types|a value of another type,
+	cols=80, am#1,
+	bel, clear,
+	cup#5,
+
+escapes|escapes with no meaning,
+	bel=\q, cr=\8, ind=\189,
+	clear=\E[H
+	   \y\z\E[J,
+	is1=\,\:\^\\\a\e\l\s\0,
+
+cancel|text after a cancel,
+	cols@x, lines@,
+
+uses|names to include,
+	use=, use=a b, use=good, use=x/y,
+	am, use=#a, use=a#b,
+
+sep|a separator is missing,
+	am, bel=^G
+other|the entry after it,
+	am,
+
+tcchars|text that is no capability:\
+	:am:^X:co#80:\
+	:li&24:=:it#8:
+tcback|a line with no backslash:\
+	:am:co#80:
+	:li#24:\
+	:it#8:
+tcback2|two lines:
+	:am:
+	:co#80:
+tcsep|a string with no colon:\
+	:bl=^G
+	:co#80:kb=\q\8:do=\189:up=^?:
+tctypes|types:\
+	:co=80:am#1:bl:\
+	:cl#5:dC=10:
+tctail|the end of the names has no colon|\
+	:am:

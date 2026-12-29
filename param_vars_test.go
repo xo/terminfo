@@ -27,3 +27,13 @@ func TestDynamicAndStaticVariablesAreSeparate(t *testing.T) {
 		t.Fatalf("got %q, want 7/41", got)
 	}
 }
+
+func TestResetStaticVars(t *testing.T) { //nolint:paralleltest // it changes the static variables
+	if got := Printf([]byte("%{7}%PZ%gZ%d")); got != "7" {
+		t.Fatalf("got %q, want 7", got)
+	}
+	ResetStaticVars()
+	if got := Printf([]byte("%gZ%d")); got != "0" {
+		t.Fatalf("got %q, want 0", got)
+	}
+}

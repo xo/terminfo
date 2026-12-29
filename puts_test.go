@@ -68,6 +68,8 @@ func TestPuts(t *testing.T) {
 		{name: "delay limit", s: "$<40000/>", baud: 9, exp: nul(30)},
 		{name: "negative baud", s: "a$<5/>b", baud: -9000, exp: "ab"},
 		{name: "dollar without a marker", s: "a$b$", baud: 9000, exp: "a$b$"},
+		{name: "dollar before a marker", s: "a$$<20/>b$<1/>", baud: 9000, exp: "a$$<20/>b" + nul(1)},
+		{name: "two dollars before a marker", s: "$$$<2/>", baud: 9000, exp: "$$" + nul(2)},
 		{name: "marker without a number", s: "a$<x>b", baud: 9000, exp: "a$<x>b"},
 		{name: "marker without an end", s: "a$<5/b", baud: 9000, exp: "a$<5/b"},
 		{name: "marker at the end", s: "a$<", baud: 9000, exp: "a$<"},
