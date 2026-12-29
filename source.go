@@ -43,13 +43,14 @@ const cancelledNum = -2
 // the returned value, as for Load.
 func OpenSource(file, name string) (*Terminfo, error) {
 	if name == "" {
+		// before the file, which can be a missing one
 		return nil, ErrEmptyTermName
 	}
 	buf, err := readSource(file)
 	if err != nil {
 		return nil, err
 	}
-	ti, err := decodeSource(buf, name)
+	ti, err := DecodeSource(buf, name)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s from %s: %w", name, file, err)
 	}
@@ -78,8 +79,19 @@ func readSource(file string) ([]byte, error) {
 	return buf, nil
 }
 
-// decodeSource decodes the entry name of the source file in buf.
-func decodeSource(buf []byte, name string) (*Terminfo, error) {
+// DecodeSource decodes the entry name from buf, which holds the contents of a
+// file that OpenSource reads. It returns ErrFileNotFound when buf does not hold
+// the entry.
+//
+// As Decode does, DecodeSource leaves the cache of Load alone. The returned
+// value holds no part of buf, so a caller can change buf afterwards.
+func DecodeSource(buf []byte, name string) (*Terminfo, error) {
+	if name == "" {
+		return nil, ErrEmptyTermName
+	}
+	if len(buf) > maxSourceLength {
+		return nil, ErrInvalidFileSize
+	}
 	s := newSource(buf)
 	e, err := s.resolve(name, 0)
 	if err != nil {

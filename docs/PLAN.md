@@ -30,10 +30,10 @@ extended strings. The faults that are still open are in
 ## Direction
 
 The file format has not changed in decades, so the package does not grow new
-features (D14). `Puts` (D23) and `OpenSource` (D32) are the exceptions. The
-work is to fix faults, to keep up with the `ncurses` releases that the tests
-run against, and to keep the code idiomatic Go. A higher level terminal
-library belongs in another package.
+features (D14). `Puts` (D23), `OpenSource` (D32) and `DecodeSource` (D33) are
+the exceptions. The work is to fix faults, to keep up with the `ncurses`
+releases that the tests run against, and to keep the code idiomatic Go. A
+higher level terminal library belongs in another package.
 
 ## Decisions
 
@@ -82,7 +82,8 @@ the entry says so.
 | [D29](#d29-load-returns-errfilenotfound-when-no-directory-holds-the-entry-decided) | Load returns ErrFileNotFound when no directory holds the entry | Decided |
 | [D30](#d30-terminfo-takes-no-pull-requests-issues-or-discussions-and-reports-go-to-rline-decided) | terminfo takes no pull requests, issues or discussions, and reports go to rline | Decided |
 | [D31](#d31-printf-keeps-numbers-as-tparm-in-ncurses-does-decided) | Printf keeps numbers as tparm in ncurses does | Decided |
-| [D32](#d32-opensource-reads-the-text-files-of-freebsd-and-netbsd-decided-amends-d14) | OpenSource reads the text files of FreeBSD and NetBSD | Decided. Amends D14 |
+| [D32](#d32-opensource-reads-the-text-files-of-freebsd-and-netbsd-decided-amends-d14-amended-by-d33) | OpenSource reads the text files of FreeBSD and NetBSD | Decided. Amends D14. Amended by D33 |
+| [D33](#d33-decodesource-reads-the-same-text-from-memory-decided-amends-d32) | DecodeSource reads the same text from memory | Decided. Amends D32 |
 
 ### D1. terminfo is a rewrite of nhooyr/terminfo in idiomatic Go. Decided.
 
@@ -466,7 +467,7 @@ for every number. A maintainer asked for the behavior of `ncurses` 6.6:
 `acs_chars` with an empty value was the same as an absent one after `Decode`.
 An empty one is now not nil, and an absent one is nil (D28).
 
-### D32. OpenSource reads the text files of FreeBSD and NetBSD. Decided. Amends D14.
+### D32. OpenSource reads the text files of FreeBSD and NetBSD. Decided. Amends D14. Amended by D33.
 
 Date: 2026-12-27. Source: a request of `xo/hail`, whose `tmux` runs on both
 systems.
@@ -502,6 +503,26 @@ public source trees. The values are the same, with two exceptions:
 file.
 
 D14 still holds for every other feature.
+
+### D33. DecodeSource reads the same text from memory. Decided. Amends D32.
+
+Date: 2026-12-29. Source: a request of `xo/hail`.
+
+Some programs of `hail`, such as `clear` and `less`, must read each file
+through an interface of `hail`, and not through `os`. They call `Decode` on the
+bytes of a compiled entry. FreeBSD and NetBSD have no compiled entry, and
+`OpenSource` opens the file itself. The maintainer agreed to add
+`DecodeSource(buf, name)`:
+
+- It gives the values that `OpenSource` gives, with an empty `File`.
+- It does not add the entry to the cache of `Load`, as `Decode` does not.
+- It has the limits of D32. A buffer of more than 16 MiB is an error.
+
+On 2026-12-27, `hail` compared seven terminals on FreeBSD 14.5 and on NetBSD
+11.1 with `tput` of the system: `xterm-256color`, `xterm`, `screen`, `tmux`,
+`vt100`, `linux` and `ansi`. `OpenSource` of v1.4.0 gave the same bytes for
+`clear`, `cup`, `setaf`, `sgr0`, `smso`, `csr`, `khome` and `kf5`, without the
+padding.
 
 ## Open questions for Ken
 

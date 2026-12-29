@@ -67,9 +67,9 @@ repository first, such as "dbmeta D110" or "tblfmt D37".
 - `load.go` holds `Load` and `LoadFromEnv`. `Load` searches the directories
   that terminfo(5) names, and caches each entry that it opens (D5). A caller
   must not change a cached entry (D27).
-- `source.go`, `scan.go` and `termcap.go` hold `OpenSource`, which reads an
-  entry from a text file in the source form of terminfo or in that of termcap
-  (D32). `scan.go` splits an entry into capabilities, and `termcap.go` converts
+- `source.go`, `scan.go` and `termcap.go` hold `OpenSource` and `DecodeSource`,
+  which read an entry from text in the source form of terminfo or in that of
+  termcap (D32, D33). `scan.go` splits an entry into capabilities, and `termcap.go` converts
   the strings of termcap. `Load` reads such a file when no directory holds the
   entry.
 - `param.go` and `stack.go` evaluate a parameterized string, such as the

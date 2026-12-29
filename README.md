@@ -109,6 +109,9 @@ reads `/usr/share/misc/terminfo` and then `/usr/share/misc/termcap`.
 ti, err := terminfo.OpenSource("/usr/share/misc/termcap", "xterm")
 ```
 
+`DecodeSource` does the same with text that is in memory, as `Decode` does with
+a compiled entry. Neither uses the cache.
+
 `Load`, `Open` and `OpenSource` return the same `*Terminfo` to every caller. Do not change
 the returned value or its maps.
 

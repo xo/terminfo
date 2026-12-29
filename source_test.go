@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -194,7 +195,7 @@ func TestSourceMatchesInfocmp(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := decodeSource(out, term)
+			got, err := DecodeSource(out, term)
 			if err != nil {
 				t.Fatalf("expected no error, got: %v", err)
 			}
@@ -235,6 +236,52 @@ func TestOpenSource(t *testing.T) {
 	}
 }
 
+// TestDecodeSource checks that DecodeSource gives what OpenSource gives, keeps
+// no part of the buffer, and leaves the cache of Load alone.
+func TestDecodeSource(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ file, term string }{
+		{"termcap", "codes"},
+		{"termcap", "child"},
+		{"termcap", "acs2"},
+		{"terminfo", "forms"},
+		{"terminfo", "cancels"},
+	} {
+		t.Run(tc.file+"/"+tc.term, func(t *testing.T) {
+			t.Parallel()
+			buf, err := os.ReadFile(filepath.Join("testdata", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := DecodeSource(buf, tc.term)
+			if err != nil {
+				t.Fatalf("expected no error, got: %v", err)
+			}
+			clear(buf)
+			want, err := OpenSource(filepath.Join("testdata", tc.file), tc.term)
+			if err != nil {
+				t.Fatalf("expected no error, got: %v", err)
+			}
+			if got.File != "" {
+				t.Errorf("expected no file, got: %s", got.File)
+			}
+			got.File = want.File
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("expected %+v, got: %+v", want, got)
+			}
+		})
+	}
+	if _, err := DecodeSource([]byte("xo-decode|a,\n\tam,\n"), "xo-decode"); err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	termCache.RLock()
+	_, ok := termCache.db["xo-decode"]
+	termCache.RUnlock()
+	if ok {
+		t.Error("DecodeSource added the entry to the cache")
+	}
+}
+
 func TestOpenSourceErrors(t *testing.T) {
 	t.Parallel()
 	// each entry includes the next one, and the last one includes none
@@ -264,6 +311,9 @@ func TestOpenSourceErrors(t *testing.T) {
 			t.Parallel()
 			if _, err := OpenSource(writeSource(t, tc.text), tc.term); !errors.Is(err, tc.err) {
 				t.Errorf("expected %v, got: %v", tc.err, err)
+			}
+			if _, err := DecodeSource([]byte(tc.text), tc.term); !errors.Is(err, tc.err) {
+				t.Errorf("DecodeSource: expected %v, got: %v", tc.err, err)
 			}
 		})
 	}
