@@ -37,7 +37,7 @@ Do not open a pull request, an issue or a discussion on `xo/terminfo`.
 | about to decide something that is not written down | "Open questions for Ken" at the end of [docs/PLAN.md](docs/PLAN.md). Ask Ken |
 | looking for work that is known and not done | [docs/BACKLOG.md](docs/BACKLOG.md) |
 | changing how a file is decoded | `dec.go` and `terminfo.go`, then D3, D13 and D15 |
-| changing how a text file is read | `source.go`, `scan.go` and `termcap.go`, then D32 and D34 |
+| changing how a text file is read | `source.go`, `scan.go` and `termcap.go`, then D32, D34 and D35 |
 | changing how a compiled file is written | `enc.go`, then D34 |
 | changing the conversion to termcap | `infocap.go`, then D34 |
 | changing how a parameterized string is evaluated | `param.go` and `stack.go`, then D9, D16 and D34 |

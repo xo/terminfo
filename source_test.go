@@ -76,12 +76,11 @@ func TestSourceMatchesTic(t *testing.T) {
 					t.Errorf("%s: decoding the entry of tic: %v", name, err)
 					return nil
 				}
-				e, err := s.resolve(name, 0)
+				ti, err := s.Decode(name)
 				if err != nil {
 					t.Errorf("%s: expected no error, got: %v", name, err)
 					return nil
 				}
-				ti := e.terminfo()
 				compareTerminfo(t, name, ti, want)
 				withTicFaults(ti, want)
 				if got, err := ti.Encode(); err != nil || !bytes.Equal(got, buf) {
@@ -380,9 +379,7 @@ func FuzzSource(f *testing.F) {
 	f.Fuzz(func(_ *testing.T, buf []byte) {
 		s := newSource(buf)
 		for name := range s.index {
-			if e, err := s.resolve(name, 0); err == nil {
-				e.terminfo()
-			}
+			_, _ = s.Decode(name)
 		}
 	})
 }
@@ -603,5 +600,172 @@ func TestSourceDecode(t *testing.T) {
 	}
 	if _, err := s.Decode(""); !errors.Is(err, ErrEmptyTermName) {
 		t.Errorf("expected %v, got: %v", ErrEmptyTermName, err)
+	}
+}
+
+// TestSourceLookupMatchesTic checks entries that include one of the system, and
+// a second entry of one name, against the files of tic (D3).
+func TestSourceLookupMatchesTic(t *testing.T) {
+	t.Parallel()
+	const text = "xo-look|includes an entry of the system,\n\tcols#7, kf1@, XT@, xo=a, use=xterm-256color, use=vt100,\n" +
+		"xterm|includes the entry of its own name,\n\tcols#8, use=xterm,\n" +
+		"xo-cap|the form of termcap:\\\n\t:co#9:tc=vt220:\n" +
+		"xo-twice|the first,\n\tcols#1, lines#1,\n" +
+		"xo-twice|the second,\n\tcols#2, use=xo-twice,\n"
+	file, dir := writeSource(t, text), t.TempDir()
+	//nolint:gosec // the test names the file
+	if out, err := exec.CommandContext(t.Context(), ticPath, "-x", "-o", dir, file).CombinedOutput(); err != nil {
+		t.Fatalf("running tic: %v\n%s", err, out)
+	}
+	s, err := NewSource([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Lookup = Load
+	// the last of two entries of one name is the one that tic keeps
+	got := make(map[string]*Terminfo)
+	for e := range s.Entries() {
+		if got[e.Names[0]], err = s.DecodeEntry(e); err != nil {
+			t.Fatalf("%s: expected no error, got: %v", e.Names[0], err)
+		}
+	}
+	for name, ti := range got {
+		want, err := os.ReadFile(filepath.Join(dir, name[:1], name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantTi, err := Decode(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		compareTerminfo(t, name, ti, wantTi)
+		withTicFaults(ti, wantTi)
+		if buf, err := ti.Encode(); err != nil || !bytes.Equal(buf, want) {
+			t.Errorf("%s: Encode gives\n%q, %v\nwant\n%q", name, buf, err, want)
+		}
+	}
+	if len(got) != 4 {
+		t.Errorf("expected 4 names, got: %d", len(got))
+	}
+}
+
+func TestSourceLookup(t *testing.T) {
+	t.Parallel()
+	const text = "a|a,\n\tcols#1, use=out,\nb|b,\n\tuse=out,\nc|c,\n\tuse=none,\nd|d,\n\tuse=nil,\n" +
+		"loop1|a,\n\tuse=loop2,\nloop2|b,\n\tuse=loop1,\nself|a,\n\tuse=self,\ntwice|a,\n\tlines#1,\ntwice|b,\n\tlines#2,\n" +
+		"num|a,\n\tuse=out, use=num2,\nnum2|b,\n\tXN#9,\n"
+	out := &Terminfo{
+		Names:  []string{"out"},
+		BoolsM: map[int]bool{AutoRightMargin: true}, Bools: map[int]bool{BackColorErase: true},
+		Nums: map[int]int{Columns: 80, Lines: -1}, NumsM: map[int]bool{InitTabs: true},
+		Strings: map[int][]byte{Bell: []byte("\a"), BackTab: nil},
+		ExtNums: map[int]int{0: 5}, ExtNumNames: map[int][]byte{0: []byte("XN")},
+	}
+	calls := make(map[string]int)
+	lookup := func(name string) (*Terminfo, error) {
+		calls[name]++
+		switch name {
+		case "out":
+			return out, nil
+		case "nil":
+			return nil, nil //nolint:nilnil // the test is about this
+		}
+		return nil, ErrFileNotFound
+	}
+	s, err := NewSource([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Decode("a"); !errors.Is(err, ErrInvalidUse) {
+		t.Errorf("expected %v with no Lookup, got: %v", ErrInvalidUse, err)
+	}
+	s.Lookup = lookup
+	for name, columns := range map[string]int{"a": 1, "b": 80} {
+		ti, err := s.Decode(name)
+		if err != nil {
+			t.Fatalf("%s: expected no error, got: %v", name, err)
+		}
+		if n := ti.Num(Columns); n != columns || ti.Num(Lines) != -1 || !ti.Has(BackColorErase) {
+			t.Errorf("%s: expected %d columns, got: %d, in %+v", name, columns, n, ti)
+		}
+		// the entry of Lookup can be one that other callers share
+		ti.Strings[Bell][0] = 'x'
+	}
+	if calls["out"] != 1 || string(out.Strings[Bell]) != "\a" {
+		t.Errorf("expected 1 call and no change, got: %d, %q", calls["out"], out.Strings[Bell])
+	}
+	// the first of two entries to include wins
+	if ti, err := s.Decode("num"); err != nil || ti.ExtNumCaps()["XN"] != 5 {
+		t.Errorf("expected XN#5, got: %v, %v", ti, err)
+	}
+	for _, name := range []string{"c", "d", "loop1", "self"} {
+		if _, err := s.Decode(name); !errors.Is(err, ErrInvalidUse) {
+			t.Errorf("%s: expected %v, got: %v", name, ErrInvalidUse, err)
+		}
+	}
+	if calls["loop1"]+calls["loop2"] != 0 || calls["self"] != 1 {
+		t.Errorf("expected a call for self and none for a loop, got: %v", calls)
+	}
+	if _, err := s.Decode("c"); !errors.Is(err, ErrFileNotFound) {
+		t.Errorf("expected the error of Lookup, got: %v", err)
+	}
+	// Decode does not ask Lookup for the entry itself
+	if _, err := s.Decode("out"); !errors.Is(err, ErrFileNotFound) || calls["out"] != 1 {
+		t.Errorf("expected %v and no call, got: %v", ErrFileNotFound, err)
+	}
+	var lines []int
+	for e := range s.Entries() {
+		if e.Names[0] == "twice" {
+			ti, err := s.DecodeEntry(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, ti.Num(Lines))
+		}
+	}
+	if !slices.Equal(lines, []int{1, 2}) {
+		t.Errorf("expected both entries of one name, got: %v", lines)
+	}
+	if _, err := s.DecodeEntry(SourceEntry{}); !errors.Is(err, ErrFileNotFound) {
+		t.Errorf("expected %v, got: %v", ErrFileNotFound, err)
+	}
+}
+
+// TestNewSourceEntry checks that an entry of Lookup keeps each value and each
+// mark, for every entry of the system and for one that has them all.
+func TestNewSourceEntry(t *testing.T) {
+	t.Parallel()
+	all, err := DecodeSource([]byte("a|a,\n\tam@, bce, cols#80, it@, acsc=qqaa, bel=, cbt@, AX, XT@, U8#1, Se=x, Ss@,\n"), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all.ExtNumNames[1], all.ExtNums[1] = []byte("XN"), cancelledCap
+	all.ExtBoolNames[2], all.ExtNumNames[2], all.ExtStringNames[2] = []byte("Xa"), []byte("Xb"), []byte("Xc")
+	entries := map[string]*Terminfo{"all": all}
+	for term, filename := range terms(t) {
+		buf, err := os.ReadFile(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entries[term], err = Decode(buf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, ti := range entries {
+		e := newSourceEntry(ti)
+		e.names = strings.Join(ti.Names, "|")
+		got := e.terminfo()
+		for i := range CapCountBool {
+			if got.BoolsM[i] != ti.BoolsM[i] {
+				t.Errorf("%s: %s has a mark of %t, want %t", name, BoolCapName(i), got.BoolsM[i], ti.BoolsM[i])
+			}
+		}
+		want, err := ti.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if buf, err := got.Encode(); err != nil || !bytes.Equal(buf, want) {
+			t.Errorf("%s: got\n%q, %v\nwant\n%q", name, buf, err, want)
+		}
 	}
 }

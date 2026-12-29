@@ -97,12 +97,22 @@ func DecodeSource(buf []byte, name string) (*Terminfo, error) {
 // also reads. Use it to go over all entries of a file, or to decode more than
 // one of them. Only one goroutine at a time can use a Source.
 type Source struct {
+	// Lookup returns the entry name from another place, for a "use" or "tc"
+	// capability that names an entry that is not in the text. It is also for
+	// an entry that includes its own name, which stands for another entry of
+	// that name. Load is such a function. When Lookup is nil, or when it
+	// returns an error, there is no such entry. Set it before the first call
+	// of Decode or DecodeEntry.
+	Lookup func(name string) (*Terminfo, error)
+
 	entries []sourceText
 	// index holds the place in entries of each name.
 	index map[string]int
 	// done holds each entry that is decoded, with the entries that it
 	// includes. A nil value marks an entry that is not finished yet.
 	done map[int]*sourceEntry
+	// outside holds each entry of Lookup.
+	outside map[string]*sourceEntry
 }
 
 // sourceText is the text of one entry.
@@ -181,8 +191,9 @@ func NewSource(buf []byte) (*Source, error) {
 // have the same name, the first one wins.
 func newSource(buf []byte) *Source {
 	s := &Source{
-		index: make(map[string]int),
-		done:  make(map[int]*sourceEntry),
+		index:   make(map[string]int),
+		done:    make(map[int]*sourceEntry),
+		outside: make(map[string]*sourceEntry),
 	}
 	start, startLine := -1, 0
 	add := func(end int) {
@@ -215,7 +226,7 @@ func newSource(buf []byte) *Source {
 }
 
 // Entries goes over the entries in the order of the text. It gives each entry,
-// also one with the names of an earlier entry, which Decode does not reach.
+// also one with the names of an earlier entry, which only DecodeEntry reaches.
 // Text before the first entry belongs to none.
 func (s *Source) Entries() iter.Seq[SourceEntry] {
 	return func(yield func(SourceEntry) bool) {
@@ -233,39 +244,59 @@ func (s *Source) Entries() iter.Seq[SourceEntry] {
 	}
 }
 
-// Decode decodes the entry name, as DecodeSource does.
+// Decode decodes the entry name, as DecodeSource does. When two entries have
+// the same name, it decodes the first one. It returns ErrFileNotFound when the
+// text does not hold the entry, and does not ask Lookup for it.
 func (s *Source) Decode(name string) (*Terminfo, error) {
 	if name == "" {
 		return nil, ErrEmptyTermName
 	}
-	e, err := s.resolve(name, 0)
+	i, ok := s.index[name]
+	if !ok {
+		return nil, ErrFileNotFound
+	}
+	return s.decode(i)
+}
+
+// DecodeEntry decodes the entry e, which comes from Entries of the same Source.
+// It decodes that entry also when an earlier one has the same name.
+func (s *Source) DecodeEntry(e SourceEntry) (*Terminfo, error) {
+	i, ok := slices.BinarySearchFunc(s.entries, e.Line, func(t sourceText, line int) int {
+		return t.line - line
+	})
+	if !ok {
+		return nil, ErrFileNotFound
+	}
+	return s.decode(i)
+}
+
+// decode decodes the entry at the place i.
+func (s *Source) decode(i int) (*Terminfo, error) {
+	e, err := s.resolve(i, 0)
 	if err != nil {
 		return nil, err
 	}
 	return e.terminfo(), nil
 }
 
-// resolve decodes the entry name, and merges the entries that it includes.
-func (s *Source) resolve(name string, depth int) (*sourceEntry, error) {
-	i, ok := s.index[name]
-	switch {
-	case !ok && depth == 0:
-		return nil, ErrFileNotFound
-	case !ok, depth > maxUseDepth:
-		return nil, fmt.Errorf("including %s: %w", name, ErrInvalidUse)
-	}
+// resolve parses the entry at the place i, and merges the entries that it
+// includes.
+func (s *Source) resolve(i, depth int) (*sourceEntry, error) {
 	if e, ok := s.done[i]; ok {
 		if e == nil || depth+e.height > maxUseDepth {
 			// the entry includes itself, or is too deep from here
-			return nil, fmt.Errorf("including %s: %w", name, ErrInvalidUse)
+			return nil, ErrInvalidUse
 		}
 		return e, nil
 	}
-	if len(s.entries[i].text) >= maxSourceEntry {
+	switch {
+	case depth > maxUseDepth:
+		return nil, ErrInvalidUse
+	case len(s.entries[i].text) >= maxSourceEntry:
 		return nil, ErrInvalidFileSize
 	}
 	s.done[i] = nil
-	e, err := s.include(parseEntry(s.entries[i]), depth)
+	e, err := s.include(i, depth)
 	if err != nil {
 		// another entry that includes this one can have a lower depth
 		delete(s.done, i)
@@ -275,19 +306,46 @@ func (s *Source) resolve(name string, depth int) (*sourceEntry, error) {
 	return e, nil
 }
 
-// include returns own with the entries that it includes.
-func (s *Source) include(own *sourceEntry, depth int) (*sourceEntry, error) {
+// include returns the entry at the place i with the entries that it includes.
+func (s *Source) include(i, depth int) (*sourceEntry, error) {
+	own := parseEntry(s.entries[i])
 	e := own.clone()
 	// the last one goes first, so that an earlier one replaces its values
 	for _, use := range slices.Backward(own.uses) {
-		from, err := s.resolve(use.Name, depth+1)
+		var from *sourceEntry
+		var err error
+		if j, ok := s.index[use.Name]; ok && j != i {
+			from, err = s.resolve(j, depth+1)
+		} else {
+			from, err = s.lookup(use.Name)
+		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("including %s: %w", use.Name, err)
 		}
 		e.merge(from)
 		e.height = max(e.height, from.height+1)
 	}
 	e.merge(own)
+	return e, nil
+}
+
+// lookup returns the entry name of Lookup.
+func (s *Source) lookup(name string) (*sourceEntry, error) {
+	if e, ok := s.outside[name]; ok {
+		return e, nil
+	}
+	if s.Lookup == nil {
+		return nil, ErrInvalidUse
+	}
+	ti, err := s.Lookup(name)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", ErrInvalidUse, err)
+	case ti == nil:
+		return nil, ErrInvalidUse
+	}
+	e := newSourceEntry(ti)
+	s.outside[name] = e
 	return e, nil
 }
 
@@ -337,6 +395,52 @@ type sourceEntry struct {
 	faults []SourceError
 	// height is the depth of the entries that this one includes.
 	height int
+}
+
+// newSourceEntry returns the capabilities of ti, for an entry that includes it.
+func newSourceEntry(ti *Terminfo) *sourceEntry {
+	e := &sourceEntry{
+		bools: make(map[int]bool),
+		nums:  make(map[int]int),
+		strs:  make(map[int][]byte),
+		exts:  make(map[string]extCap),
+	}
+	for i := range CapCountBool {
+		if ti.Bools[i] || ti.BoolsM[i] {
+			e.bools[i] = ti.Bools[i]
+		}
+	}
+	for i := range CapCountNum {
+		if n := markedNum(ti.Num(i), ti.NumsM[i]); n != absentCap {
+			e.nums[i] = n
+		}
+	}
+	for i := range CapCountString {
+		s := ti.Strings[i]
+		if i == AcsChars {
+			s = ti.acsChars()
+		}
+		if s != nil || ti.StringsM[i] {
+			e.strs[i] = bytes.Clone(s)
+		}
+	}
+	for i, name := range ti.ExtBoolNames {
+		cancelled := ti.ExtBoolsM[i]
+		e.exts[string(name)] = extCap{typ: capBool, cancelled: cancelled, absent: !cancelled && !ti.ExtBools[i]}
+	}
+	for i, name := range ti.ExtNumNames {
+		n, ok := ti.ExtNums[i]
+		if !ok {
+			n = absentCap
+		}
+		n = markedNum(n, false)
+		e.exts[string(name)] = extCap{typ: capNum, cancelled: n == cancelledCap, absent: n == absentCap, num: n}
+	}
+	for i, name := range ti.ExtStringNames {
+		s, cancelled := ti.ExtStrings[i], ti.ExtStringsM[i]
+		e.exts[string(name)] = extCap{typ: capString, cancelled: cancelled, absent: !cancelled && s == nil, str: bytes.Clone(s)}
+	}
+	return e
 }
 
 // clone returns a copy of e.

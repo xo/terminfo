@@ -31,9 +31,9 @@ extended strings. The faults that are still open are in
 
 The file format has not changed in decades, so the package does not grow new
 features (D14). `Puts` (D23), `OpenSource` (D32), `DecodeSource` (D33) and what
-`tic`, `tput` and `infocmp` need (D34) are the exceptions. The work is to fix
-faults, to keep up with the `ncurses` releases that the tests run against, and
-to keep the code idiomatic Go. A higher level terminal library belongs in
+`tic`, `tput` and `infocmp` need (D34, D35) are the exceptions. The work is to
+fix faults, to keep up with the `ncurses` releases that the tests run against,
+and to keep the code idiomatic Go. A higher level terminal library belongs in
 another package.
 
 ## Decisions
@@ -85,7 +85,8 @@ the entry says so.
 | [D31](#d31-printf-keeps-numbers-as-tparm-in-ncurses-does-decided) | Printf keeps numbers as tparm in ncurses does | Decided |
 | [D32](#d32-opensource-reads-the-text-files-of-freebsd-and-netbsd-decided-amends-d14-amended-by-d33) | OpenSource reads the text files of FreeBSD and NetBSD | Decided. Amends D14. Amended by D33 |
 | [D33](#d33-decodesource-reads-the-same-text-from-memory-decided-amends-d32) | DecodeSource reads the same text from memory | Decided. Amends D32 |
-| [D34](#d34-terminfo-has-what-tic-tput-and-infocmp-need-decided-amends-d14) | terminfo has what tic, tput and infocmp need | Decided. Amends D14 |
+| [D34](#d34-terminfo-has-what-tic-tput-and-infocmp-need-decided-amends-d14-amended-by-d35) | terminfo has what tic, tput and infocmp need | Decided. Amends D14. Amended by D35 |
+| [D35](#d35-a-source-can-include-entries-from-another-place-decided-amends-d34) | A Source can include entries from another place | Decided. Amends D34 |
 
 ### D1. terminfo is a rewrite of nhooyr/terminfo in idiomatic Go. Decided.
 
@@ -526,7 +527,7 @@ On 2026-12-27, `hail` compared seven terminals on FreeBSD 14.5 and on NetBSD
 `clear`, `cup`, `setaf`, `sgr0`, `smso`, `csr`, `khome` and `kf5`, without the
 padding.
 
-### D34. terminfo has what tic, tput and infocmp need. Decided. Amends D14.
+### D34. terminfo has what tic, tput and infocmp need. Decided. Amends D14. Amended by D35.
 
 Date: 2026-12-29. Source: a request of `xo/hail`, which has its own `tic`,
 `toe`, `tput` and `infocmp`.
@@ -577,6 +578,27 @@ extended capability that an included entry cancels, with no value, as `tic`
 does. `Printf` puts no value on the stack for `%p0`, as `tparm` does.
 
 D14 still holds for every other feature.
+
+### D35. A Source can include entries from another place. Decided. Amends D34.
+
+Date: 2026-12-30. Source: a request of `xo/hail`, for its `tic`.
+
+A small file of a user often has `use=xterm-256color`, and does not hold that
+entry. `Source.Decode` returned `ErrInvalidUse` for it. It also gave no way to
+reach the second of two entries of one name. The maintainer decided to add two
+parts:
+
+- `Source.Lookup` is a function that returns such an entry. `Load` is one. The
+  text comes first, as in `tic`. An entry that includes its own name gets the
+  entry of `Lookup`, so a user can change `xterm` with `use=xterm`.
+- `Source.DecodeEntry` decodes an entry that `Entries` gave, also when an earlier
+  one has the same name.
+
+`Decode(name)` does not ask `Lookup` for `name` itself, and `DecodeSource` and
+`OpenSource` have no `Lookup`. When an entry includes a name that two entries
+have, it gets the first one, as D32 says. `tic` gives it the last one, and
+reports the name as a fault. `TestSourceLookupMatchesTic` compares the results
+with the files of `tic`.
 
 ## Open questions for Ken
 

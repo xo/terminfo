@@ -146,6 +146,16 @@ for e := range src.Entries() {
 }
 ```
 
+An entry can include one that is not in the file, such as `xterm-256color` of
+the system. Set `Lookup` for that, before the first call of `Decode`:
+
+```go
+src.Lookup = terminfo.Load
+```
+
+When two entries have the same name, `Decode` gives the first one.
+`DecodeEntry` gives the entry that `Entries` gave.
+
 An entry can hold a fault and still be useful, so `Decode` returns no error for
 one. `TermcapString` converts one string to the form of termcap, and returns
 `ErrNoTermcap` when termcap cannot express it.
